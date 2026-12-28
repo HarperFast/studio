@@ -1,12 +1,14 @@
 import { SectionRail } from '@/components/SectionRail';
 import type { SubNavItem } from '@/components/SubNavRail';
+import { canManageNotificationSettings, useUpgradesAvailable } from '@/features/upgrades/hooks';
+import { useCloudAuth } from '@/hooks/useAuth';
 import {
 	useOrganizationBillingPermissions,
 	useOrganizationPermissions,
 	useOrganizationRolePermissions,
 } from '@/hooks/usePermissions';
 import { useParams } from '@tanstack/react-router';
-import { CreditCardIcon, ServerIcon, SettingsIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
+import { CalendarClockIcon, CreditCardIcon, ServerIcon, SettingsIcon, ShieldCheckIcon, UsersIcon } from 'lucide-react';
 import { ReactNode } from 'react';
 
 /**
@@ -20,10 +22,15 @@ export function OrgPageLayout({ children }: { children: ReactNode }) {
 	const { view: canViewUsersAndRoles } = useOrganizationRolePermissions(organizationId);
 	const { update: canManageOrg } = useOrganizationPermissions(organizationId);
 	const { view: canViewBilling } = useOrganizationBillingPermissions(organizationId);
+	const { user } = useCloudAuth();
+	const upgradesOn = useUpgradesAvailable(organizationId);
 	const base = `/${organizationId}`;
+	// Notification settings join Settings only while automatic upgrades are on: their routes answer either way.
+	const showNotificationSettings = upgradesOn && canManageNotificationSettings(user, organizationId);
 
 	const items = [
 		{ to: base, label: 'Clusters', icon: ServerIcon, exact: true },
+		upgradesOn && { to: `${base}/upgrades`, label: 'Upgrades', icon: CalendarClockIcon },
 		canViewUsersAndRoles && { to: `${base}/users`, label: 'Users', icon: UsersIcon },
 		canViewUsersAndRoles && { to: `${base}/roles`, label: 'Roles', icon: ShieldCheckIcon },
 		canViewBilling && {
@@ -36,7 +43,17 @@ export function OrgPageLayout({ children }: { children: ReactNode }) {
 				{ to: `${base}/billing/promo-codes`, label: 'Promo Codes' },
 			],
 		},
-		canManageOrg && { to: `${base}/settings`, label: 'Settings', icon: SettingsIcon },
+		(canManageOrg || showNotificationSettings) && {
+			to: canManageOrg ? `${base}/settings` : `${base}/settings/notifications`,
+			label: 'Settings',
+			icon: SettingsIcon,
+			...(showNotificationSettings && {
+				children: [
+					...(canManageOrg ? [{ to: `${base}/settings`, label: 'General', exact: true }] : []),
+					{ to: `${base}/settings/notifications`, label: 'Notifications' },
+				],
+			}),
+		},
 	].filter(Boolean) as SubNavItem[];
 
 	return (

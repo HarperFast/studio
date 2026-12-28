@@ -6,10 +6,11 @@ import { clusterLayoutRoute } from '@/features/cluster/clusterLayoutRoute';
 import { clusterRoutes } from '@/features/cluster/routes';
 import { clusterEditRoutes, clustersLayoutRoute, clustersRoutes, newClusterRoute } from '@/features/clusters/routes';
 import { createInstanceRouteTree } from '@/features/instance/routes';
-import { notificationsRoutes } from '@/features/notifications/routes';
+import { notificationsRoutes, organizationNotificationRoutes } from '@/features/notifications/routes';
 import { orgLayoutRoute, orgRoutes } from '@/features/organization/routes';
 import { orgsLayoutRoute, orgsRoutes } from '@/features/organizations/routes';
 import { profileRoutes } from '@/features/profile/routes';
+import { clusterUpgradeRoutes, organizationUpgradeRoutes } from '@/features/upgrades/routes';
 import { dashboardLayout } from '@/router/dashboardRoute';
 import { rootRoute } from '@/router/rootRoute';
 
@@ -30,6 +31,8 @@ export const rootRouteTree = isLocalStudio
 				...orgsRoutes,
 				orgLayoutRoute.addChildren([
 					...orgRoutes,
+					...organizationNotificationRoutes,
+					...organizationUpgradeRoutes,
 					newClusterRoute,
 					changeRequestRoute,
 					clustersLayoutRoute.addChildren([
@@ -37,6 +40,7 @@ export const rootRouteTree = isLocalStudio
 						clusterLayoutRoute.addChildren([
 							...clusterRoutes,
 							...clusterEditRoutes,
+							...clusterUpgradeRoutes,
 							// Every route nested under clusterLayoutRoute must also be wired in here,
 							// because each declares `getParentRoute: () => clusterLayoutRoute`. Mounting
 							// any of them a level up (under clustersLayoutRoute) makes its declared parent

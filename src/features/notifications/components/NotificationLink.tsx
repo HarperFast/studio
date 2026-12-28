@@ -13,10 +13,13 @@ export function NotificationLink({
 	className,
 	children,
 	onNavigate,
+	accessibleName,
 }: {
 	url: string | null | undefined;
 	className?: string;
 	children?: ReactNode;
+	/** What the link is about, so a list of "View details" links reads apart to a screen reader. */
+	accessibleName?: string;
 	/** Called after an internal navigation, e.g. to close the containing dropdown. */
 	onNavigate?: () => void;
 }) {
@@ -25,7 +28,13 @@ export function NotificationLink({
 
 	if (link.kind === 'external') {
 		return (
-			<a href={link.href} target="_blank" rel="noreferrer noopener" className={className}>
+			<a
+				href={link.href}
+				target="_blank"
+				rel="noreferrer noopener"
+				className={className}
+				aria-label={accessibleName ? `Learn more: ${accessibleName} (opens in a new tab)` : undefined}
+			>
 				{children ?? 'Learn more'}
 				<ExternalLinkIcon className="inline size-3 ml-1 align-[-1px]" />
 			</a>
@@ -33,7 +42,12 @@ export function NotificationLink({
 	}
 
 	return (
-		<Link to={link.href} className={className} onClick={onNavigate}>
+		<Link
+			to={link.href}
+			className={className}
+			onClick={onNavigate}
+			aria-label={accessibleName ? `View details: ${accessibleName}` : undefined}
+		>
 			{children ?? 'View details'}
 		</Link>
 	);

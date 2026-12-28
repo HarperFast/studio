@@ -23,6 +23,9 @@ vi.mock('@/features/notifications/NotificationsSubscriptionManager', () => ({
 	NotificationsSubscriptionManager: () => null,
 }));
 vi.mock('@/components/NotificationBanner', () => ({ NotificationBanner: () => null }));
+vi.mock('@/features/notifications/OrganizationNoticesSubscriptions', () => ({
+	OrganizationNoticesSubscriptions: () => null,
+}));
 
 // Real `rootRoute` and real `dashboardLayout`, stub leaves: mocking either would stop this from
 // guarding the one thing it exists for — that the tracker is still mounted at the root.

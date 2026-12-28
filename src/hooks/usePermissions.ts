@@ -224,7 +224,7 @@ export function getChatPermission(user: User | null, orgId: string | undefined):
 // isOrgAdmin() (central-manager `lib/permissions.js`) is `role === 'admin'` on the aggregated org
 // role — the same aggregate `/User/current` returns in `roles`. Not `permission.super_user`, which
 // createOrgAdminRole sets false; and exact, since a custom role may be named "Admin".
-function memberIsOrganizationAdmin(user: User | null, orgId: string): boolean {
+export function memberIsOrganizationAdmin(user: User | null, orgId: string): boolean {
 	const role = user?.roles?.[orgId];
 	if (!role || 'oauthProviders' in role) {
 		return false;

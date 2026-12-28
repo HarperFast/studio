@@ -21,6 +21,8 @@ vi.mock('@/features/restart/RestartingNotice', () => ({ RestartingNotice: () => 
 vi.mock('@/features/cluster/components/ClusterExpiryBanner', () => ({ ClusterExpiryBanner: () => null }));
 let permissions = { view: true, update: true };
 vi.mock('@/hooks/usePermissions', () => ({ useOrganizationClusterPermissions: () => permissions }));
+let upgradesOn = false;
+vi.mock('@/features/upgrades/hooks', () => ({ useUpgradesAvailable: () => upgradesOn }));
 vi.mock('@/features/cluster/queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({ queryKey: [clusterId], staleTime: Infinity }),
 }));
@@ -30,6 +32,7 @@ import { ClusterPageLayout } from './ClusterPageLayout';
 afterEach(() => {
 	cleanup();
 	permissions = { view: true, update: true };
+	upgradesOn = false;
 });
 
 async function railFor(state: Partial<Cluster>) {
@@ -94,5 +97,42 @@ describe(ClusterPageLayout, () => {
 			'Usage /org-1/clu-1/usage',
 			'Instances /org-1/clu-1/instances',
 		]);
+	});
+
+	describe("while the organization's automatic upgrades are on", () => {
+		it('adds Upgrade History beside Version and Stage Link with the other settings', async () => {
+			upgradesOn = true;
+			expect(await railFor({ status: 'RUNNING' })).toEqual([
+				'Overview /org-1/clu-1',
+				'Usage /org-1/clu-1/usage',
+				'Scaling /org-1/clu-1/edit',
+				'Version /org-1/clu-1/edit/version',
+				'Upgrade History /org-1/clu-1/upgrades',
+				'Domains /org-1/clu-1/domains',
+				'Record Locks /org-1/clu-1/record-locks',
+				'Stage Link /org-1/clu-1/stage-link',
+				'Instances /org-1/clu-1/instances',
+			]);
+		});
+
+		it('gives a view-only member the history but not the stage link', async () => {
+			upgradesOn = true;
+			permissions = { view: true, update: false };
+			expect(await railFor({ status: 'RUNNING' })).toEqual([
+				'Overview /org-1/clu-1',
+				'Usage /org-1/clu-1/usage',
+				'Upgrade History /org-1/clu-1/upgrades',
+				'Instances /org-1/clu-1/instances',
+			]);
+		});
+
+		it('adds neither to a self-hosted or a terminated cluster, which central manager does not upgrade', async () => {
+			upgradesOn = true;
+			expect(await railFor({ status: 'RUNNING', plans: selfHostedPlans })).not.toContain(
+				'Upgrade History /org-1/clu-1/upgrades',
+			);
+			cleanup();
+			expect(await railFor({ status: 'TERMINATED' })).toEqual(['Overview /org-1/clu-1', 'Usage /org-1/clu-1/usage']);
+		});
 	});
 });

@@ -16,9 +16,11 @@ import { UpsertCluster } from '@/features/clusters/upsert';
 import { ApplicationsEditor, ApplicationsIndex } from '@/features/instance/applications/ApplicationsIndex';
 import { ConfigDeploymentsIndex } from '@/features/instance/config/deployments';
 import { Logs } from '@/features/instance/log';
+import { NotificationsCenterPage } from '@/features/notifications/routes';
 import { PaymentMethodsDisplay } from '@/features/organization/billing/paymentMethod/PaymentMethodsDisplay';
 import { OrganizationsIndex } from '@/features/organizations';
 import { NewOrg } from '@/features/organizations/NewOrg';
+import { UpgradeHistoryRoutePage, UpgradesRoutePage } from '@/features/upgrades/routes';
 import { rootRouteTree } from '@/router/rootRouteTree';
 import { type StableExternalRoute, stableExternalRoutes } from '@/router/stableRoutes';
 import { QueryClient } from '@tanstack/react-query';
@@ -58,6 +60,9 @@ const pages = {
 	'/check-oauth': CheckOAuth,
 	'/verify-email': VerifyEmail,
 	'/reset-password': ResetPassword,
+	'/notifications': NotificationsCenterPage,
+	'/{organizationId}/upgrades': UpgradesRoutePage,
+	'/{organizationId}/{clusterId}/upgrades': UpgradeHistoryRoutePage,
 } satisfies Record<StableExternalRoute, ComponentType>;
 
 const placeholder = /\{(\w+)\}/g;

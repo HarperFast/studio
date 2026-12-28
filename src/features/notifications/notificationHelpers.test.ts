@@ -71,6 +71,13 @@ describe('getWindowStatus', () => {
 		expect(getWindowStatus(notification({ endAt: NOW + 1000 }), NOW).label).toContain('Active until');
 	});
 
+	it('names the zone of the times it shows, UTC as in the notices themselves', () => {
+		expect(
+			getWindowStatus(notification({ endAt: '2026-12-10T15:00:00.000Z' }), Date.parse('2026-12-09T00:00:00Z')).label,
+		)
+			.toBe('Active until Thu, Dec 10, 2026, 15:00 UTC');
+	});
+
 	it('never labels an unreadable schedule as active', () => {
 		const status = getWindowStatus(notification({ endAt: 'not-a-date' }), NOW);
 		expect(status.state).toBe('expired');

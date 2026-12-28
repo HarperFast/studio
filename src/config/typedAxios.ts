@@ -1,6 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { paths } from '@/integrations/api/api.gen';
+import type { paths as deployedPaths } from '@/integrations/api/api.gen';
+import type { paths as unreleasedPaths } from '@/integrations/api/api.unreleased.gen';
 import type { Axios, AxiosRequestConfig, AxiosResponse } from 'axios';
+
+// Routes a deployed central manager does not serve yet, from its committed openapi.json; a path in both keeps the deployed type.
+type paths = deployedPaths & Omit<unreleasedPaths, keyof deployedPaths>;
 
 type ExistingAxiosMethods<T extends keyof Axios> = T;
 
@@ -74,7 +78,7 @@ interface TypedAxiosMethods {
 	>(url: U, body?: B, config?: TypedAxiosRequestConfig<Q, B>): Promise<R>;
 }
 
-type ResponseType<R extends SuccessResponse | EmptySuccessResponse | EmptyResponse | undefined> = AxiosResponse<
+type ResponseType<R> = AxiosResponse<
 	R extends SuccessResponse ? R['responses']['200']['content']['application/json']
 		: R extends EmptyResponse | EmptySuccessResponse ? null
 		: unknown
