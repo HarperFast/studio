@@ -57,7 +57,7 @@ function renderChart(section: ChartSection) {
 	);
 }
 
-describe('SectionsContent charts, drawn', () => {
+describe('SectionsContent charts, drawn', { timeout: 30_000 }, () => {
 	afterEach(() => cleanup());
 
 	it.each<[string, ChartSection]>([
@@ -65,7 +65,9 @@ describe('SectionsContent charts, drawn', () => {
 		['a stack', { ...connections, style: 'stacked-area', format: 'percent' }],
 	])('draws %s from records it reads, leaving out those it cannot place', async (_label, section) => {
 		renderChart(section);
-		expect(await screen.findByRole('img', { name: 'Connections: Live, iOS over time' })).toBeTruthy();
+		// The first chart, which loads Recharts, can take over a second on a busy machine.
+		const chart = { name: 'Connections: Live, iOS over time' };
+		expect(await screen.findByRole('img', chart, { timeout: 10_000 })).toBeTruthy();
 		await waitFor(() => {
 			expect(screen.getByText('Live')).toBeTruthy();
 			expect(screen.getByText('iOS')).toBeTruthy();

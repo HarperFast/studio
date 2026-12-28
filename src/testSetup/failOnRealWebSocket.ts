@@ -1,6 +1,5 @@
-// No test may open a real WebSocket (#1689). Under vitest's jsdom environment a real one cannot even
-// work: undici builds its `open` event from jsdom's global `Event` but dispatches it on Node's
-// EventTarget, so a completed handshake throws an uncaught error that fails a run of green tests.
+// No test may open a real WebSocket (#1689): it would connect to a live server or, in a jsdom file of the
+// `own-worker` project, throw an uncaught error that fails a run of green tests.
 // The stand-in is inert rather than throwing so that no construction site — a timer, an import, an
 // event handler — can raise an unhandled error of its own; the offending test fails in afterEach.
 import { afterAll, afterEach } from 'vitest';

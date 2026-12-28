@@ -10,7 +10,7 @@ import {
 } from '@/features/instance/extensions/content/markdownParser';
 import { reportPossibleStaleDeploy } from '@/lib/installStaleDeployReload';
 import { Worker as NodeWorker } from 'node:worker_threads';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/installStaleDeployReload', () => ({ reportPossibleStaleDeploy: vi.fn() }));
 
@@ -280,13 +280,20 @@ class ThreadWorker extends EventTarget {
 	}
 
 	terminate() {
-		void this.thread.terminate();
+		return this.thread.terminate();
 	}
 }
 
 describe('BoundedMarkdownParser in a thread', () => {
 	const repeat = (text: string, times: number) => text.repeat(times);
-	const parser = new BoundedMarkdownParser({ create: () => new ThreadWorker() as unknown as Worker, failed });
+	const threads: ThreadWorker[] = [];
+	const create = () => {
+		const thread = new ThreadWorker();
+		threads.push(thread);
+		return thread as unknown as Worker;
+	};
+	const parser = new BoundedMarkdownParser({ create, failed });
+	afterAll(() => Promise.all(threads.map((thread) => thread.terminate())));
 
 	/** Reads a body, noting the longest this thread went without running a timer meanwhile. */
 	async function parseWatching(markdown: string) {

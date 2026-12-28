@@ -47,7 +47,7 @@ function conflict(): AxiosError {
 	} as AxiosError;
 }
 
-function renderManagement() {
+async function renderManagement() {
 	const queryClient = new QueryClient({
 		queryCache: new QueryCache({ onError: queryErrorHandler }),
 		mutationCache: new MutationCache({ onError: mutationErrorHandler }),
@@ -60,8 +60,9 @@ function renderManagement() {
 			</Suspense>
 		</QueryClientProvider>
 	);
-	const rendered = render(page());
-	return { queryClient, ...rendered, rerenderPage: () => rendered.rerender(page()) };
+	// Rendered inside `act`, so React reveals the page as its data lands instead of holding it back 300 ms.
+	const rendered = await act(async () => render(page()));
+	return { queryClient, ...rendered, rerenderPage: () => act(async () => rendered.rerender(page())) };
 }
 
 function domainListFetches(): number {
@@ -98,7 +99,7 @@ afterEach(() => {
 describe('DomainsManagement — adding a domain', () => {
 	it('states the conflict under the input instead of only in a toast that fades', async () => {
 		post.mockRejectedValue(conflict());
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'example.com');
@@ -111,7 +112,7 @@ describe('DomainsManagement — adding a domain', () => {
 		post.mockImplementation((_url: string, body: { domain: string }) =>
 			body.domain === 'www.example.com' ? Promise.reject(conflict()) : Promise.resolve({ data: { id: 'dom-1' } })
 		);
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'example.com, www.example.com');
@@ -124,7 +125,7 @@ describe('DomainsManagement — adding a domain', () => {
 
 	it('clears the input and the message once every domain is accepted', async () => {
 		post.mockResolvedValue({ data: { id: 'dom-1' } });
-		const { container, queryByText } = renderManagement();
+		const { container, queryByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'example.com');
@@ -142,7 +143,7 @@ describe('DomainsManagement — adding a domain', () => {
 			code: 'ECONNABORTED',
 			message: 'timeout of 0ms exceeded',
 		} as AxiosError);
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 		const before = domainListFetches();
 
@@ -159,7 +160,7 @@ describe('DomainsManagement — adding a domain', () => {
 				? Promise.resolve({ data: [{ id: 'dom-1', domain: 'example.com', status: 'ACTIVE' }] })
 				: Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } })
 		);
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'example.com');
@@ -180,7 +181,7 @@ describe('DomainsManagement — adding a domain', () => {
 				? Promise.resolve({ data: [{ id: 'dom-1', domain: 'example.com', status: 'ACTIVE' }] })
 				: Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } })
 		);
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'example.com');
@@ -201,7 +202,7 @@ describe('DomainsManagement — adding a domain', () => {
 				? Promise.resolve({ data: listed })
 				: Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } })
 		);
-		const { container, queryByText } = renderManagement();
+		const { container, queryByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 		listed = [{ id: 'dom-1', domain: 'example.com', status: 'PENDING_VALIDATION' }];
 
@@ -226,7 +227,7 @@ describe('DomainsManagement — adding a domain', () => {
 			}
 			return Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } });
 		});
-		const { container } = renderManagement();
+		const { container } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'example.com');
@@ -238,7 +239,7 @@ describe('DomainsManagement — adding a domain', () => {
 	});
 
 	it('refuses a stray paste instead of firing one POST per token', async () => {
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, Array.from({ length: 40 }, (_, i) => `d${i}.example.com`).join(' '));
@@ -252,7 +253,7 @@ describe('DomainsManagement — adding a domain', () => {
 		// the default `networkMode` it pauses the mutation before `mutationFn` — `mutateAsync`
 		// never settles and the form locks with no message.
 		post.mockRejectedValue({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' } as AxiosError);
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 		// Connectivity drops after the page loaded — offline from the start, the suspense query
 		// pauses and there is no form to submit.
@@ -286,7 +287,7 @@ describe('DomainsManagement — adding a domain', () => {
 			}
 			return Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } });
 		});
-		const { container } = renderManagement();
+		const { container } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 		const wwwButton = () =>
 			[...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Add www as well'));
@@ -310,7 +311,7 @@ describe('DomainsManagement — adding a domain', () => {
 				? held
 				: Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } })
 		);
-		const { container } = renderManagement();
+		const { container } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		expect(container.querySelector<HTMLInputElement>('input[name="domain"]')!.disabled).toBe(true);
@@ -328,14 +329,14 @@ describe('DomainsManagement — adding a domain', () => {
 				? Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK'))
 				: Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } })
 		);
-		const { container } = renderManagement();
+		const { container } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		await waitFor(() => expect(addButton(container).disabled).toBe(false));
 	});
 
 	it('refuses an oversized paste with its own message, not the empty-input one', async () => {
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'a.example.com, '.repeat(600));
@@ -345,7 +346,7 @@ describe('DomainsManagement — adding a domain', () => {
 	});
 
 	it('says something on a punctuation-only submit instead of doing nothing at all', async () => {
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, ',,');
@@ -368,7 +369,7 @@ describe('DomainsManagement — adding a domain', () => {
 			}
 			return Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } });
 		});
-		const { container } = renderManagement();
+		const { container } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 		const input = () => container.querySelector<HTMLInputElement>('input[name="domain"]')!;
 
@@ -390,7 +391,7 @@ describe('DomainsManagement — adding a domain', () => {
 			}
 			return Promise.resolve({ data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: [] } });
 		});
-		const { container, findByText } = renderManagement();
+		const { container, findByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 		const before = domainGets;
 
@@ -402,7 +403,7 @@ describe('DomainsManagement — adding a domain', () => {
 
 	it('drops the message on a resubmit that succeeds, so a stale failure cannot linger', async () => {
 		post.mockRejectedValueOnce(conflict());
-		const { container, findByText, queryByText } = renderManagement();
+		const { container, findByText, queryByText } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		submitWith(container, 'example.com');
@@ -444,7 +445,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 	it('leaves cert intent alone when unbinding one domain, so the domains still bound keep theirs', async () => {
 		put.mockResolvedValue({ data: {} });
 		serve(boundDomains, () => ['dom-a', 'dom-b']);
-		const { findByText } = renderManagement();
+		const { findByText } = await renderManagement();
 
 		await unbind(findByText, 'a.example.com');
 
@@ -466,7 +467,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 					data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: clusterDomainIds },
 				})
 		);
-		const { container, findByText, queryClient } = renderManagement();
+		const { container, findByText, queryClient } = await renderManagement();
 		await waitFor(() => expect(container.querySelector('input[name="domain"]')).not.toBeNull());
 
 		clusterDomainIds = ['dom-a', 'dom-b'];
@@ -486,7 +487,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 			return Promise.resolve({ data: {} });
 		});
 		serve(boundDomains, () => clusterDomainIds);
-		const { findByText, getByText } = renderManagement();
+		const { findByText, getByText } = await renderManagement();
 
 		await unbind(findByText, 'a.example.com');
 		await waitFor(() =>
@@ -521,7 +522,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 					data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: ['dom-a', 'dom-b'] },
 				});
 		});
-		const { findByText, getByText } = renderManagement();
+		const { findByText, getByText } = await renderManagement();
 
 		await unbind(findByText, 'a.example.com');
 		await waitFor(() =>
@@ -549,7 +550,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		);
 		const unboundDomain = { id: 'dom-c', domain: 'c.example.com', status: 'ACTIVE', organizationId: 'org-1' };
 		serve([...boundDomains, unboundDomain], () => ['dom-a', 'dom-b']);
-		const { findByText, getByRole } = renderManagement();
+		const { findByText, getByRole } = await renderManagement();
 		fireEvent.click(within((await findByText('c.example.com')).closest('tr')!).getByRole('checkbox'));
 		const bind = getByRole('button', { name: /Bind 1 Domain/ }) as HTMLButtonElement;
 
@@ -564,7 +565,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		put.mockReturnValue(new Promise(() => {}));
 		const unboundDomain = { id: 'dom-c', domain: 'c.example.com', status: 'ACTIVE', organizationId: 'org-1' };
 		serve([...boundDomains, unboundDomain], () => ['dom-a', 'dom-b']);
-		const { findByText, getByRole } = renderManagement();
+		const { findByText, getByRole } = await renderManagement();
 		fireEvent.click(within((await findByText('c.example.com')).closest('tr')!).getByRole('checkbox'));
 		const unbindA = within((await findByText('a.example.com')).closest('tr')!).getByRole('button', {
 			name: 'Unbind Domain',
@@ -582,7 +583,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 	it('still asks for certificates when binding', async () => {
 		put.mockResolvedValue({ data: {} });
 		serve([{ id: 'dom-c', domain: 'c.example.com', status: 'ACTIVE', organizationId: 'org-1' }], () => []);
-		const { findByText, getByRole } = renderManagement();
+		const { findByText, getByRole } = await renderManagement();
 
 		const row = (await findByText('c.example.com')).closest('tr')!;
 		fireEvent.click(within(row).getByRole('checkbox'));
@@ -612,7 +613,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		it('once a bind lands', async () => {
 			put.mockImplementation(answerCounting({}));
 			serve([unboundC], () => []);
-			const { findByText, getByRole } = renderManagement();
+			const { findByText, getByRole } = await renderManagement();
 			fireEvent.click(within((await findByText('c.example.com')).closest('tr')!).getByRole('checkbox'));
 
 			fireEvent.click(getByRole('button', { name: /Bind 1 Domain/ }));
@@ -625,7 +626,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		it('once an unbind lands', async () => {
 			put.mockImplementation(answerCounting({}));
 			serve(boundDomains, () => ['dom-a', 'dom-b']);
-			const { findByText } = renderManagement();
+			const { findByText } = await renderManagement();
 
 			await unbind(findByText, 'a.example.com');
 
@@ -635,7 +636,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		it('once a removal lands', async () => {
 			del.mockImplementation(answerCounting(undefined));
 			serve([unboundC], () => []);
-			const { findByText } = renderManagement();
+			const { findByText } = await renderManagement();
 			const row = (await findByText('c.example.com')).closest('tr')!;
 
 			fireEvent.click(within(row).getByRole('button', { name: 'Remove Domain' }));
@@ -682,7 +683,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 				return Promise.resolve({ data: undefined });
 			});
 			put.mockResolvedValue({ data: {} });
-			const { findByText, getByText, findByRole } = renderManagement();
+			const { findByText, getByText, findByRole } = await renderManagement();
 			await tickBoth(findByText, getByText);
 
 			fireEvent.click(rowOf(getByText, 'c.example.com').getByRole('button', { name: 'Remove Domain' }));
@@ -699,7 +700,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		it('is not offered once the list shows it bound to another cluster', async () => {
 			let list: object[] = [unboundC];
 			serveList(() => list);
-			const { findByText, getByText, queryByRole, queryClient } = renderManagement();
+			const { findByText, getByText, queryByRole, queryClient } = await renderManagement();
 			await findByText('c.example.com');
 			fireEvent.click(rowOf(getByText, 'c.example.com').getByRole('checkbox'));
 			expect(queryByRole('button', { name: /Bind 1 Domain/ })).not.toBeNull();
@@ -718,7 +719,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 					settle = () => resolve({ data: undefined });
 				}),
 			);
-			const { findByText, getByText, getByRole } = renderManagement();
+			const { findByText, getByText, getByRole } = await renderManagement();
 			await tickBoth(findByText, getByText);
 			const bind = getByRole('button', { name: /Bind 2 Domains/ }) as HTMLButtonElement;
 
@@ -732,7 +733,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		it('refuses a Bind queued behind a removal before the controls disabled', async () => {
 			serveList(() => [unboundC, unboundD]);
 			del.mockReturnValue(new Promise(() => {}));
-			const { findByText, getByText, getByRole } = renderManagement();
+			const { findByText, getByText, getByRole } = await renderManagement();
 			await tickBoth(findByText, getByText);
 			const bind = getByRole('button', { name: /Bind 2 Domains/ });
 
@@ -748,7 +749,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		it('is not removed by a click queued behind a Bind that is sending it', async () => {
 			serveList(() => [unboundC, unboundD]);
 			put.mockReturnValue(new Promise(() => {}));
-			const { findByText, getByText, getByRole } = renderManagement();
+			const { findByText, getByText, getByRole } = await renderManagement();
 			await tickBoth(findByText, getByText);
 			const remove = rowOf(getByText, 'c.example.com').getByRole('button', { name: 'Remove Domain' });
 
@@ -769,7 +770,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 		it('is not sent by a click that lands after the list changed but before the button re-rendered', async () => {
 			serveList(() => [unboundC, unboundD]);
 			put.mockResolvedValue({ data: {} });
-			const { findByText, getByText, getByRole, queryClient } = renderManagement();
+			const { findByText, getByText, getByRole, queryClient } = await renderManagement();
 			await tickBoth(findByText, getByText);
 			const bind = getByRole('button', { name: /Bind 2 Domains/ });
 
@@ -786,7 +787,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 	it('re-reads certificate progress as soon as a domain change lands, rather than on the idle poll', async () => {
 		put.mockResolvedValue({ data: {} });
 		serve(boundDomains, () => ['dom-a', 'dom-b']);
-		const { findByText } = renderManagement();
+		const { findByText } = await renderManagement();
 		await findByText('a.example.com');
 		await waitFor(() => expect(instancePost).toHaveBeenCalledOnce());
 
@@ -832,7 +833,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 		);
 	}
 
-	type Rendered = ReturnType<typeof renderManagement>;
+	type Rendered = Awaited<ReturnType<typeof renderManagement>>;
 
 	async function tickC({ findByText }: Rendered) {
 		fireEvent.click(within((await findByText('c.example.com')).closest('tr')!).getByRole('checkbox'));
@@ -858,7 +859,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 	it("keeps central manager's reason on the page when it refuses a bind, instead of a toast that fades", async () => {
 		serve(() => [domainA, domainC]);
 		put.mockRejectedValue(refused(instanceNotRunning));
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 
 		await bindC(rendered);
 
@@ -870,7 +871,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 	it('shows a refused unbind the same way', async () => {
 		serve(() => [domainA, domainC]);
 		put.mockRejectedValue(refused(instanceNotRunning));
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 
 		await unbindA(rendered);
 
@@ -881,7 +882,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 	it('drops the reason once the next change goes through', async () => {
 		serve(() => [domainA, domainC]);
 		put.mockRejectedValueOnce(refused(instanceNotRunning)).mockResolvedValue({ data: {} });
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 		await bindC(rendered);
 		await rendered.findByText(shownForInstanceNotRunning);
 
@@ -901,7 +902,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 				{ id: 'ins-1', instanceFqdn: 'node-1.example.com', status },
 			],
 		});
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 
 		await bindC(rendered);
 
@@ -912,7 +913,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 
 	it('sends no unbind while the cluster is not running', async () => {
 		serve(() => [domainA, domainC], { status: 'UPDATING' });
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 
 		await unbindA(rendered);
 
@@ -928,7 +929,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 			],
 		});
 		put.mockResolvedValue({ data: {} });
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 
 		await bindC(rendered);
 
@@ -938,7 +939,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 	it('refuses a ticked domain the fresh list shows bound elsewhere, and stops offering it', async () => {
 		let list: object[] = [domainA, domainC];
 		serve(() => list);
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 		await tickC(rendered);
 
 		list = [domainA, { ...domainC, clusterId: 'clu-2' }];
@@ -951,7 +952,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 
 	it('refuses every change while the cluster still lists a domain that no longer exists, and points at support', async () => {
 		serve(() => [domainA, domainC], { domainIds: ['dom-a', 'dom-gone'] });
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 
 		await unbindA(rendered);
 
@@ -979,7 +980,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 				})
 		);
 		put.mockResolvedValue({ data: {} });
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 		await tickC(rendered);
 
 		// Another member binds dom-b; this page has not re-read the cluster since.
@@ -1008,12 +1009,12 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 				})
 		);
 		put.mockRejectedValue(refused(instanceNotRunning));
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 		await bindC(rendered);
 		await rendered.findByText(shownForInstanceNotRunning);
 
 		routeParams.clusterId = 'clu-2';
-		rendered.rerenderPage();
+		await rendered.rerenderPage();
 
 		await waitFor(() => expect(get).toHaveBeenCalledWith('/Cluster/clu-2'));
 		// The page suspends on the new cluster, and hides rather than unmounts what it showed.
@@ -1034,7 +1035,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 				? Promise.resolve({ data: [domainA, domainC] })
 				: Promise.reject(new AxiosError('Network Error', AxiosError.ERR_NETWORK));
 		});
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 
 		await bindC(rendered);
 
@@ -1058,7 +1059,7 @@ describe('DomainsManagement — the Remove Domain tooltip', () => {
 					data: { id: 'clu-1', organizationId: 'org-1', status: 'RUNNING', domainIds: clusterId ? ['dom-a'] : [] },
 				})
 		);
-		const rendered = renderManagement();
+		const rendered = await renderManagement();
 		const name = await rendered.findByText('a.example.com');
 		const cell = name.parentElement!;
 		const remove = within(cell).getByRole('button', { name: 'Remove Domain' }) as HTMLButtonElement;
@@ -1159,7 +1160,7 @@ describe('validating pending domains', () => {
 					}),
 			);
 		});
-		const { container } = renderManagement();
+		const { container } = await renderManagement();
 		const validateButton = () => container.querySelector<HTMLButtonElement>('button[accesskey="r"]');
 		await waitFor(() => expect(validateButton()?.disabled).toBe(false));
 		const fetchesBefore = domainListFetches();

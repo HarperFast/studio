@@ -281,12 +281,14 @@ Anything sized or pinned to the viewport bottom subtracts that variable: every f
 - **Cloud permission gates** ([`usePermissions.ts`](src/hooks/usePermissions.ts)) must mirror the check the central manager endpoint runs, not the nearest role flag. An org admin appears in `/User/current` as `roles[orgId].role === 'admin'`; central manager builds every org role with `permission.super_user: false`, so the member helpers' `super_user` short-circuits never identify one — an admin gets full access there from its all-true flags. Container lifecycle ops are where the two diverge: their endpoints admit only org admins and staff holding `instance:update`, so gate them on `useContainerOpsPermission`, never on cluster `update`.
 - **Resizable sidebars** (applications file tray, databases, API explorer) all run on [`useResizableSidebar`](src/hooks/useResizableSidebar.ts); a new one should too. The hook is the only writer of the width's CSS variable — attach `sidebarRef` to every element that reads it rather than passing it through `style` — and it moves that variable during a drag without rendering. Each surface's `storageKey` holds users' saved widths, so renaming one resets them.
 - **Unit tests never read `.env` files and never open a real WebSocket.** `vitest.config.ts` sets
-  `envDir: false`, so a developer's `.env.local` (which points `VITE_CENTRAL_MANAGER_API_URL` at
-  live stage) never reaches `import.meta.env` — only `VITE_*` exported in the shell does, as in CI,
-  which exports none; and [`failOnRealWebSocket.ts`](src/testSetup/failOnRealWebSocket.ts)
-  replaces `WebSocket` with an inert stand-in that fails any test constructing one. A test that
-  needs a socket stubs it with `vi.stubGlobal('WebSocket', …)`. Under jsdom a real socket cannot
-  work anyway — its `open` event throws an uncaught realm-mismatch `TypeError` that fails a run of
-  green tests (HarperFast/studio#1689).
+  `envDir: false`, so a developer's `.env.local` never points them at live stage; and
+  [`failOnRealWebSocket.ts`](src/testSetup/failOnRealWebSocket.ts) fails any test that opens a socket
+  it hasn't stubbed with `vi.stubGlobal('WebSocket', …)` (HarperFast/studio#1689).
+- **Unit test files take turns in the same workers.** Each file gets its own globals and modules, but
+  `process`, Node's modules and classes, and happy-dom's classes are shared, and a node test's timers
+  keep running, so a test undoes what it does to them. What Node makes, such as a `structuredClone`
+  copy, is not `instanceof` the file's own `Map` or `Object`.
+  [`vmContextGlobals.ts`](src/testSetup/vmContextGlobals.ts) undoes `vi.stubEnv`, lets Node's errors pass
+  `instanceof Error`, and adds the web streams jsdom lacks.
 
 - [`src/features/search/DESIGN.md`](src/features/search/DESIGN.md) — global search loading, shared-query ownership, session isolation, and shortcut behavior.

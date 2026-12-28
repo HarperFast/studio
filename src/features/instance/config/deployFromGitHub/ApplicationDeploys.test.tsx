@@ -4,7 +4,7 @@
 import { ciDeployNames } from '@/integrations/api/instance/ciDeploy/ciDeploy';
 import { mutationErrorHandler } from '@/react-query/queryClient';
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApplicationDeploys } from './ApplicationDeploys';
 
@@ -114,6 +114,10 @@ function renderPanel(repository?: string) {
 }
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+async function typeRepository(name: string) {
+	type('GitHub repository', name);
+	await act(() => vi.advanceTimersByTimeAsync(400));
+}
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Set up deploys' }));
 const writes = () =>
 	post.mock.calls.map(([, body]) => body as Record<string, unknown>).filter((body) =>
@@ -123,6 +127,7 @@ const workflowText = () =>
 	within(screen.getByRole('region', { name: 'What to commit' })).getByText(/name: Deploy/).textContent;
 
 beforeEach(() => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
 	Object.assign(cluster, {
 		operationsUrl: AUDIENCE,
 		roles: [],
@@ -136,6 +141,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
@@ -146,7 +152,7 @@ describe('ApplicationDeploys', () => {
 		stubGitHub(200, { id: 42, full_name: 'Acme/web', private: false, default_branch: 'main' });
 		renderPanel();
 		await screen.findByLabelText('GitHub repository');
-		type('GitHub repository', 'acme/web');
+		await typeRepository('acme/web');
 		expect(await screen.findByText('Acme/web, id 42.')).toBeTruthy();
 		submit();
 
@@ -188,7 +194,7 @@ describe('ApplicationDeploys', () => {
 		stubGitHub(404);
 		renderPanel();
 		await screen.findByLabelText('GitHub repository');
-		type('GitHub repository', 'acme/web');
+		await typeRepository('acme/web');
 		const identity = await screen.findByLabelText('Repository id and name');
 		expect(screen.getByText('gh api repos/acme/web --jq \'"\\(.id) \\(.full_name)"\'')).toBeTruthy();
 		fireEvent.change(identity, { target: { value: '777 Acme/web' } });
@@ -213,7 +219,7 @@ describe('ApplicationDeploys', () => {
 		stubGitHub(404);
 		renderPanel();
 		await screen.findByLabelText('GitHub repository');
-		type('GitHub repository', 'acme/web');
+		await typeRepository('acme/web');
 		fireEvent.change(await screen.findByLabelText('Repository id and name'), { target: { value: '777 Acme/api' } });
 		submit();
 		expect(await screen.findByText('That line is for Acme/api, not acme/web.')).toBeTruthy();
@@ -228,7 +234,7 @@ describe('ApplicationDeploys', () => {
 		stubGitHub(200, { id: 42, full_name: 'Acme/web', private: false });
 		renderPanel();
 		await screen.findByLabelText('GitHub repository');
-		type('GitHub repository', 'Acme/web');
+		await typeRepository('Acme/web');
 		await screen.findByText('Acme/web, id 42.');
 		submit();
 		expect(await screen.findByText('Nothing was changed')).toBeTruthy();
@@ -305,7 +311,7 @@ describe('ApplicationDeploys', () => {
 			stubGitHub(200, { id: 42, full_name: 'Acme/web', private: false });
 			renderPanel();
 			await screen.findByLabelText('GitHub repository');
-			type('GitHub repository', 'Acme/web');
+			await typeRepository('Acme/web');
 			await screen.findByText('Acme/web, id 42.');
 			submit();
 			expect(await screen.findByText('Setup stopped')).toBeTruthy();

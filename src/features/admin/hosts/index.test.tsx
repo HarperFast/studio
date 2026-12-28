@@ -87,6 +87,7 @@ let failHosts = false;
 let organizationsResponse: () => Promise<unknown>;
 
 beforeEach(() => {
+	vi.useFakeTimers({ shouldAdvanceTime: true });
 	auth.canReadOrganizations = true;
 	failHosts = false;
 	organizationsResponse = async () => ({ data: ORGS });
@@ -99,7 +100,10 @@ beforeEach(() => {
 		return { data: HOSTS } as never;
 	});
 });
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
 
 beforeAll(() => {
 	// Radix Dialog relies on DOM APIs jsdom doesn't implement.
@@ -116,6 +120,11 @@ function renderPage() {
 			<HostsIndex />
 		</QueryClientProvider>,
 	);
+}
+
+async function changeOrganization(value: string) {
+	fireEvent.change(screen.getByLabelText('Organization'), { target: { value } });
+	await act(() => vi.advanceTimersByTimeAsync(300));
 }
 
 describe('HostsIndex', () => {
@@ -165,9 +174,7 @@ describe('HostsIndex', () => {
 			if (path.startsWith('/Location/')) { return { data: [] } as never; }
 			return { data: HOSTS.filter((candidate) => candidate.id !== 'h-shared') } as never;
 		});
-		await act(async () => {
-			fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'org-2' } });
-		});
+		await changeOrganization('org-2');
 		await waitFor(() => expect(hostRequests()).toContain('/Admin/Host/?status=RUNNING&organizationId=org-2'));
 		await waitFor(() => expect(screen.queryByText('dedicated-1')).toBeTruthy());
 		expect(within(screen.getByRole('dialog')).getByText('shared-1')).toBeTruthy();
@@ -217,17 +224,13 @@ describe('HostsIndex', () => {
 	it('sends the picked organization to the server', async () => {
 		renderPage();
 		await screen.findByText('shared-1');
-		await act(async () => {
-			fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'org-1 (Acme)' } });
-		});
+		await changeOrganization('org-1 (Acme)');
 		await waitFor(() => expect(hostRequests()).toContain('/Admin/Host/?status=RUNNING&organizationId=org-1'));
 	});
 
 	async function typeOrganization(value: string) {
 		await screen.findByText('shared-1');
-		await act(async () => {
-			fireEvent.change(screen.getByLabelText('Organization'), { target: { value } });
-		});
+		await changeOrganization(value);
 	}
 
 	it('never sends text that names no organization', async () => {
@@ -251,9 +254,7 @@ describe('HostsIndex', () => {
 		await waitFor(() => expect(hostRequests()).toContain('/Admin/Host/?status=RUNNING&organizationId=org-2'));
 		expect(requests('/Admin/Organization/')).toEqual([]);
 
-		await act(async () => {
-			fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'Globex' } });
-		});
+		await changeOrganization('Globex');
 		expect(await screen.findByText('Enter an organization id (org-…).')).toBeTruthy();
 	});
 
@@ -267,9 +268,7 @@ describe('HostsIndex', () => {
 		expect(screen.queryByText(/No organization matches/)).toBeNull();
 		expect(hostRequests()).toEqual(['/Admin/Host/?status=RUNNING']);
 
-		await act(async () => {
-			fireEvent.change(screen.getByLabelText('Organization'), { target: { value: 'org-2' } });
-		});
+		await changeOrganization('org-2');
 		await waitFor(() => expect(hostRequests()).toContain('/Admin/Host/?status=RUNNING&organizationId=org-2'));
 	});
 

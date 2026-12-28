@@ -72,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	apiClient.defaults.adapter = originalAdapter;
 	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
@@ -209,6 +210,7 @@ describe('approving', () => {
 	});
 
 	it('keeps a 403 on the progress bar’s own poll quiet too', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		open(createRequestFixture());
 		await screen.findByText('shop');
 		const clusterReads = () => cm.calls.filter(({ url }) => url === `/Cluster/${NEW_CLUSTER_ID}`).length;
@@ -218,10 +220,11 @@ describe('approving', () => {
 		// Access is withdrawn after the bar has loaded; its next poll is refused.
 		cm.failNext('GET', `/Cluster/${NEW_CLUSTER_ID}`, { status: 403 });
 
-		await waitFor(() => expect(clusterReads()).toBe(2), { timeout: 4_000 });
-		await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		await waitFor(() => expect(clusterReads()).toBe(2), { timeout: 2_000 });
+		await act(() => vi.advanceTimersByTimeAsync(50));
 		expect(state.toastError).not.toHaveBeenCalled();
-	}, 10_000);
+	});
 
 	it('links a scale-up to the cluster’s scaling page, which shows the update', async () => {
 		open(updateRequestFixture());
@@ -282,6 +285,7 @@ describe('approving', () => {
 	});
 
 	it('shows the change being applied while central-manager reports it so, and follows it', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		cm.approveOutcome = 'APPLYING';
 		open(createRequestFixture());
 		await screen.findByText('shop');
@@ -291,7 +295,8 @@ describe('approving', () => {
 		await screen.findByRole('heading', { name: 'Applying the change…' });
 		cm.requests.get(CHANGE_REQUEST_ID)!.status = 'APPLIED';
 		cm.requests.get(CHANGE_REQUEST_ID)!.result = { clusterId: NEW_CLUSTER_ID };
-		await screen.findByRole('heading', { name: 'Your cluster is being created' }, { timeout: 4_000 });
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		await screen.findByRole('heading', { name: 'Your cluster is being created' }, { timeout: 2_000 });
 	});
 
 	it('shows why the change failed when central-manager could not apply it', async () => {
@@ -543,16 +548,19 @@ describe('a request that has ended', () => {
 	});
 
 	it('turns a pending request expired on screen once its expiry passes, and reads it again once', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		// Central-manager still says PENDING: a clock ahead of its own, or a sweep that expires requests later.
-		open(createRequestFixture({ expiresAt: new Date(Date.now() + 300).toISOString() }));
+		open(createRequestFixture({ expiresAt: new Date(Date.now() + 10_000).toISOString() }));
 		await screen.findByRole('button', { name: 'Approve and pay' });
 		const reads = () => cm.calls.filter(({ method, url }) => method === 'GET' && url === REQUEST_URL).length;
 		const before = reads();
 
+		// The page looks 50 ms after the expiry.
+		await act(() => vi.advanceTimersByTimeAsync(10_050));
 		await screen.findByRole('heading', { name: 'This change request expired' });
 		expect(queryButton(/Approve/)).toBeNull();
 		await waitFor(() => expect(reads()).toBe(before + 1));
-		await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+		await act(() => vi.advanceTimersByTimeAsync(500));
 		expect(reads()).toBe(before + 1);
 	});
 
