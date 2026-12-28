@@ -23,7 +23,7 @@ import { rootRouteTree } from '@/router/rootRouteTree';
 import { type StableExternalRoute, stableExternalRoutes } from '@/router/stableRoutes';
 import { QueryClient } from '@tanstack/react-query';
 import { createMemoryHistory, createRouter } from '@tanstack/react-router';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 
 // Ids in the shapes central-manager hands out, so a route that only matches some shapes would show here.
@@ -75,11 +75,19 @@ function resolve(template: StableExternalRoute) {
 	return { leaf, component: route.options.component };
 }
 
-describe('routes linked from outside Studio', () => {
-	it.each(stableExternalRoutes)('%s still resolves to its page', (template) => {
-		const { leaf, component } = resolve(template);
+/** Once a lazy component's code is in, calling it returns its page's element. */
+async function pageBehind(component: unknown) {
+	const lazy = component as { (props: object): ReactElement; preload?: () => Promise<unknown> };
+	await lazy.preload?.();
+	return lazy({}).type;
+}
 
-		expect(component).toBe(pages[template]);
+describe('routes linked from outside Studio', () => {
+	it.each(stableExternalRoutes)('%s still resolves to its page', async (template) => {
+		const { leaf, component } = resolve(template);
+		const page = pages[template];
+
+		expect(component === page ? component : await pageBehind(component)).toBe(page);
 		for (const [, name] of template.matchAll(placeholder)) {
 			expect(leaf.params).toHaveProperty(name, params[name]);
 		}

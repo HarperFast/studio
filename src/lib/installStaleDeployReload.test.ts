@@ -4,17 +4,27 @@
 // reach us — Vite's `vite:preloadError` (failed dynamic import) and a Monaco
 // worker's own `error` event (failed `new Worker()`, which does NOT fire
 // `vite:preloadError`) — and both funnel into one rate-limited reload.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { installStaleDeployReload, reportPossibleStaleDeploy } from './installStaleDeployReload';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	installStaleDeployReload,
+	reportPossibleStaleDeploy,
+	withoutStaleDeployReload,
+} from './installStaleDeployReload';
 
-function firePreloadError() {
-	window.dispatchEvent(new Event('vite:preloadError'));
+function firePreloadError(payload = new TypeError('Failed to fetch dynamically imported module')) {
+	window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload }));
+	vi.runAllTimers();
 }
 
 describe('installStaleDeployReload', () => {
 	beforeEach(() => {
+		vi.useFakeTimers();
 		sessionStorage.clear();
 		// Re-installing swaps the active reload callback onto this test's mock.
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
 	});
 
 	it('reloads on the first stale-chunk failure', () => {
@@ -55,21 +65,33 @@ describe('installStaleDeployReload', () => {
 		// The cooldown is fixed from the last actual reload: a stream of failures
 		// arriving faster than the window (e.g. the reload landed on another stale
 		// copy of the app) must not postpone recovery indefinitely.
-		vi.useFakeTimers();
-		try {
-			const reload = vi.fn();
-			installStaleDeployReload(reload);
-			firePreloadError();
-			expect(reload).toHaveBeenCalledTimes(1);
-			vi.advanceTimersByTime(30_000);
-			firePreloadError();
-			expect(reload).toHaveBeenCalledTimes(1);
-			vi.advanceTimersByTime(40_000);
-			firePreloadError();
-			expect(reload).toHaveBeenCalledTimes(2);
-		} finally {
-			vi.useRealTimers();
-		}
+		const reload = vi.fn();
+		installStaleDeployReload(reload);
+		firePreloadError();
+		expect(reload).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(30_000);
+		firePreloadError();
+		expect(reload).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(40_000);
+		firePreloadError();
+		expect(reload).toHaveBeenCalledTimes(2);
+	});
+
+	it('leaves only the failures its caller handles, whatever else fails meanwhile', async () => {
+		const reload = vi.fn();
+		installStaleDeployReload(reload);
+		const handled = new TypeError('Failed to fetch dynamically imported module');
+		const load = withoutStaleDeployReload(async () => {
+			window.dispatchEvent(Object.assign(new Event('vite:preloadError'), { payload: handled }));
+			throw handled;
+		});
+		await expect(load).rejects.toBe(handled);
+		vi.runAllTimers();
+		expect(reload).not.toHaveBeenCalled();
+
+		void withoutStaleDeployReload(() => new Promise(() => undefined));
+		firePreloadError();
+		expect(reload).toHaveBeenCalledTimes(1);
 	});
 
 	it('is idempotent across repeated installs (HMR)', () => {

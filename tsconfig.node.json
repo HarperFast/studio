@@ -26,6 +26,7 @@
 	},
 	"include": [
 		"vite.config.ts",
-		"vite.config.test.ts"
+		"vite.config.test.ts",
+		"tools/vite-plugins/*.ts"
 	]
 }
