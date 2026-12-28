@@ -14,8 +14,21 @@ const features = [
 	{ title: 'Messaging', description: 'Stay connected', Icon: Mail },
 ];
 
+// Don’t shrink these files: a wide window draws the globes about 3,000px across, larger than they are.
+const artwork = {
+	light: {
+		globe: { src: '/auth/fabric-globe-light.webp', width: 1774, height: 887 },
+		platform: { src: '/auth/fabric-platform-light.webp', width: 2054, height: 766 },
+	},
+	dark: {
+		globe: { src: '/auth/fabric-globe-dark.webp', width: 2048, height: 768 },
+		platform: { src: '/auth/fabric-platform-dark.webp', width: 2053, height: 766 },
+	},
+};
+
 export function AuthLayout() {
 	const theme = useResolvedTheme();
+	const { globe, platform } = artwork[theme];
 	return (
 		<div className="fabric-sign-in-page">
 			<header className="sign-in-header">
@@ -57,18 +70,11 @@ export function AuthLayout() {
 					</div>
 					<div className="sign-in-artwork">
 						<div className="auth-hero-panorama">
-							<img
-								className="auth-hero-globe"
-								src={`/auth/fabric-globe-${theme}.png`}
-								alt=""
-								aria-hidden="true"
-							/>
+							<img {...globe} className="auth-hero-globe" alt="" aria-hidden="true" />
 							<HeroParticles theme={theme} />
 							<img
+								{...platform}
 								className="auth-hero-platform"
-								src={`/auth/fabric-platform-${theme}.png`}
-								width="2054"
-								height="766"
 								alt="App, database, cache, and messaging together on a globally distributed platform."
 								fetchPriority="high"
 							/>
