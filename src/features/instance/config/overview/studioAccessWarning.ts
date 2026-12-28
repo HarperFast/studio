@@ -1,16 +1,32 @@
+import { liveMemberVersions } from '@/features/instance/config/backups/backupNodes';
+import { Instance } from '@/integrations/api/api.patch';
+import { compareVersions, wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 import { type ConfigChange, type ConfigObject, getIn } from './configDraft';
 
+/** The first tag that matches wildcard origins (HarperFast/harper#3505). Before it, such an entry allows nothing. */
+const WILDCARD_ORIGINS_MIN_VERSION = '5.4.0-alpha.1';
 /** Harper's single-label wildcard origin, `https://*.example.com` (harper `utility/corsAccessList.ts`). */
 const WILDCARD_ORIGIN = /^([a-z][a-z0-9+.-]*:\/\/)\*(\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)$/i;
 const LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 
+/** No for an unknown version, so that a wildcard never hides a lockout. */
+export function matchesWildcardOrigins(version: string | undefined): boolean {
+	return !!version && wasAReleasedBeforeB(WILDCARD_ORIGINS_MIN_VERSION, version);
+}
+
+/** The oldest Harper that a cluster page's save reaches, since members can run different versions during an upgrade. */
+export function oldestVersion(version: string | undefined, members?: readonly Instance[]): string | undefined {
+	return version && [version, ...liveMemberVersions(members)].sort(compareVersions)[0];
+}
+
 /** Mirrors harper's `corsAccessListAllows`: a string is a list of one, and an empty or missing list allows nothing. */
-export function corsAccessListAllows(accessList: unknown, origin: string): boolean {
+export function corsAccessListAllows(accessList: unknown, origin: string, version: string | undefined): boolean {
 	const entries = typeof accessList === 'string' ? [accessList] : Array.isArray(accessList) ? accessList : [];
+	const matchesWildcards = matchesWildcardOrigins(version);
 	return entries.some(entry => {
 		if (typeof entry !== 'string') { return false; }
 		if (entry === '*' || entry === origin) { return true; }
-		const wildcard = WILDCARD_ORIGIN.exec(entry);
+		const wildcard = matchesWildcards && WILDCARD_ORIGIN.exec(entry);
 		if (!wildcard) { return false; }
 		const [, prefix, suffix] = wildcard;
 		const lower = origin.toLowerCase();
@@ -28,18 +44,23 @@ function touches(changes: readonly ConfigChange[], path: readonly string[]) {
 
 // Harper fills `operationsApi.network` from `http` (`flattenConfig`, harper `config/configUtils.ts`), and its default
 // config always has that section (`static/defaultConfig.yaml`), even where Studio hides all of it.
-function effective(draft: ConfigObject, path: readonly string[]): { value: unknown; path: readonly string[] } {
+function effective(draft: unknown, path: readonly string[]): { value: unknown; path: readonly string[] } {
 	const own = getIn(draft, path);
 	if (own !== undefined) { return { value: own, path }; }
 	const inherited = ['http', path[path.length - 1]];
 	return { value: getIn(draft, inherited), path: inherited };
 }
 
+export function operationsApiUsesHttpCorsList(config: unknown): boolean {
+	return !!effective(config, CORS).value && effective(config, CORS_ACCESS_LIST).path[0] === 'http';
+}
+
 /**
- * The operations server's own rule (`getCORSOpts`, harper `server/operationsServer.ts`): no list, an empty one, or
- * one that starts with null or '*' registers CORS with `origin: true`, which answers every origin.
+ * The rule of Harper's two Fastify servers, the operations API (`getCORSOpts`, harper `server/operationsServer.ts`) and
+ * an app's Fastify routes (`server/fastifyRoutes/helpers/getCORSOptions.ts`): no list, an empty one, or one that starts
+ * with null or '*' registers CORS with `origin: true`, which answers every origin.
  */
-function allowsEveryOrigin(list: unknown): boolean {
+export function allowsEveryOrigin(list: unknown): boolean {
 	if (typeof list === 'string') { return list === '' || list.startsWith('*'); }
 	return !Array.isArray(list) || list.length === 0 || list[0] === null || list[0] === '*';
 }
@@ -54,6 +75,7 @@ export function describeStudioAccessWarnings(
 	draft: ConfigObject,
 	changes: readonly ConfigChange[],
 	origin: string,
+	version: string | undefined,
 ): string[] {
 	const cors = effective(draft, CORS);
 	const accessList = effective(draft, CORS_ACCESS_LIST);
@@ -71,7 +93,7 @@ export function describeStudioAccessWarnings(
 			? [`With this list empty, the operations API answers requests from every origin, not only the ones it listed.`]
 			: [];
 	}
-	if (corsAccessListAllows(accessList.value, origin)) {
+	if (corsAccessListAllows(accessList.value, origin, version)) {
 		return [];
 	}
 	return [`The operations API's CORS access list no longer includes ${origin}, where this Studio runs. ${consequence}`];
