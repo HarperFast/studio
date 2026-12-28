@@ -8,6 +8,7 @@ import {
 	getRawAnalytics,
 	getRawAnalyticsQueryOptions,
 	MAX_ROWS,
+	predatesGetAnalytics,
 } from './getAnalytics';
 
 const MIN = 60_000;
@@ -178,6 +179,19 @@ describe('foldedRowCount', () => {
 		expect(foldedRowCount({ time: 0, node: 'a', bucketRows: 0 })).toBe(1);
 		expect(foldedRowCount({ time: 0, node: 'a', bucketRows: Number.NaN })).toBe(1);
 	});
+});
+
+describe('predatesGetAnalytics', () => {
+	it.each(['4.5.43', '4.4.0', '3.3.0'])('is true for %s', (version) => {
+		expect(predatesGetAnalytics(version)).toBe(true);
+	});
+
+	it.each(['4.6.0-alpha.1', '4.6.0', '5.4.6', '6.0.0-beta.1', undefined, '', 'nightly'])(
+		'is false for %s',
+		(version) => {
+			expect(predatesGetAnalytics(version)).toBe(false);
+		},
+	);
 });
 
 describe('analyticsKeyWindow', () => {
