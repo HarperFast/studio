@@ -6,8 +6,8 @@ teaches Harper's fastify server to serve those files.
 
 ## The layout
 
-Four workflows own the deploy path, plus three composite actions. (`verify-pr.yaml` and
-`verify-commits.yaml` gate pull requests and are not part of deploying.)
+Four workflows own the deploy path, plus three composite actions. (`verify-pr.yaml`,
+`verify-commits.yaml` and `verify-screenshots.yaml` check pull requests and are not part of deploying.)
 
 | Workflow            | Runs on                  | Holds credentials                                              |
 | ------------------- | ------------------------ | -------------------------------------------------------------- |

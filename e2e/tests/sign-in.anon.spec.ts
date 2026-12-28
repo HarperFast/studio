@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { builtStudioOrigin, serveBuiltStudio } from './builtStudio';
 
 /**
  * Sign-in page — renders correctly, offers the three auth methods, and enforces
@@ -76,10 +77,19 @@ test.describe('sign-in page', () => {
 			await github.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
 			await expect(github).toHaveCSS('background-color', background);
 		});
+	}
+});
 
-		test(`visual baseline of the ${theme.toLowerCase()} sign-in page @visual`, async ({ page }) => {
+// Needs a `web/` build and the container: run `pnpm test:e2e:visual` at the repo root.
+test.describe('sign-in page look @visual', () => {
+	test.use({ baseURL: builtStudioOrigin });
+	test.describe.configure({ retries: 0 });
+
+	for (const theme of ['Light', 'Dark'] as const) {
+		test(`the ${theme.toLowerCase()} page matches its saved screenshot`, async ({ page }) => {
+			await serveBuiltStudio(page);
 			await page.emulateMedia({ reducedMotion: 'reduce' });
-			await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+			await page.goto('/#/sign-in');
 			await page.getByRole('button', { name: theme, exact: true }).click();
 			await expect(page.getByRole('img', { name: /App, database, cache, and messaging together/ }))
 				.toHaveAttribute('src', `/auth/fabric-platform-${theme.toLowerCase()}.png`);
@@ -90,11 +100,7 @@ test.describe('sign-in page', () => {
 					images.every(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)
 				)
 			).toBe(true);
-			await expect(page).toHaveScreenshot(`sign-in-${theme.toLowerCase()}.png`, {
-				fullPage: true,
-				// The external CAPTCHA badge varies by host and network availability.
-				mask: [page.locator('.grecaptcha-badge')],
-			});
+			await expect(page).toHaveScreenshot(`sign-in-${theme.toLowerCase()}.png`, { fullPage: true });
 		});
 	}
 });

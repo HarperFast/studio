@@ -7,12 +7,11 @@
 	"scripts": {
 		"test": "playwright test --grep-invert @visual",
 		"test:visual": "playwright test --grep @visual",
-		"test:all": "playwright test",
 		"test:unit": "PLAYWRIGHT_NO_WEBSERVER=1 playwright test --project=unit",
-		"test:headed": "playwright test --headed",
-		"test:ui": "playwright test --ui",
+		"test:headed": "playwright test --headed --grep-invert @visual",
+		"test:ui": "playwright test --ui --grep-invert @visual",
 		"test:local": "PLAYWRIGHT_BASE_URL=http://localhost:5173 playwright test --grep-invert @visual",
-		"test:local:ui": "PLAYWRIGHT_BASE_URL=http://localhost:5173 playwright test --ui",
+		"test:local:ui": "PLAYWRIGHT_BASE_URL=http://localhost:5173 playwright test --ui --grep-invert @visual",
 		"test:local:headed": "PLAYWRIGHT_BASE_URL=http://localhost:5173 playwright test --headed --grep-invert @visual",
 		"report": "playwright show-report",
 		"codegen": "playwright codegen http://localhost:5173",
@@ -21,6 +20,8 @@
 		"typecheck": "tsc --noEmit -p tsconfig.json"
 	},
 	"devDependencies": {
+		"@fontsource/jetbrains-mono": "^5.3.1",
+		"@fontsource/ubuntu": "^5.3.1",
 		"@playwright/test": "^1.55.0",
 		"@types/node": "^26.0.0",
 		"dotenv": "^18.0.0",
