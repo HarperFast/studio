@@ -170,17 +170,15 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 	useEffect(() => {
 		if (open?.length) {
 			// ./schema.graphql?AddSchemaTable=true
-			const openParts = open.split('?');
-			const ref = openParts[0];
-			const action = openParts[1];
+			// ./schemas?ShowAddDirectoryOrFileModalType=file (the app template READMEs in create-harper)
+			const [ref, ...rest] = open.split('?');
+			const action = rest.join('?');
 			const refParts = ref.split('/');
 
-			if (action) {
-				const actionParts = action.split('=');
-				setWatchedValue(
-					actionParts[0] as any,
-					actionParts[1] === 'true' ? true : actionParts[1] === 'false' ? false : actionParts[1],
-				);
+			if (action === 'AddSchemaTable=true') {
+				setWatchedValue('AddSchemaTable', true);
+			} else if (action === 'ShowAddDirectoryOrFileModalType=file') {
+				setWatchedValue('ShowAddDirectoryOrFileModalType', 'file');
 			}
 			setExpandedItems(expandedItems => {
 				const expansion = new Set(expandedItems);
