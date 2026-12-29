@@ -115,6 +115,20 @@ describe('ConfigIndex', () => {
 		expect(screen.queryByText('AI Models')).toBeNull();
 	});
 
+	it.each([['5.1.9', false], ['5.2.0', true]])('lists the Agent for a super user on %s: %s', (version, listed) => {
+		viewer.canManage = true;
+		viewer.version = version;
+		render(<ConfigIndex />);
+		expect(screen.queryAllByText('Agent').map((entry) => entry.closest('a')?.getAttribute('href'))[0]).toBe(
+			listed ? '/org-1/clu-1/config/agent' : undefined,
+		);
+	});
+
+	it('keeps the Agent from a role that cannot manage the instance', () => {
+		render(<ConfigIndex />);
+		expect(screen.queryByText('Agent')).toBeNull();
+	});
+
 	it('keeps AI Models from a role that cannot manage the instance', () => {
 		route.pathname = '/org-1/clu-1/config/ext/harper-prerender.prerendering';
 		render(<ConfigIndex />);

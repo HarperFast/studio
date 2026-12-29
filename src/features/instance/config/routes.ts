@@ -1,3 +1,4 @@
+import { ConfigAgentIndex } from '@/features/instance/config/agent';
 import { ConfigAiModelsIndex } from '@/features/instance/config/aiModels';
 import { ConfigBackupsIndex } from '@/features/instance/config/backups';
 import { ConfigCertificatesIndex } from '@/features/instance/config/certificates';
@@ -37,6 +38,13 @@ export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof cre
 		head: () => ({ meta: [{ title: 'Overview — Harper Fabric' }] }),
 		component: ConfigOverviewIndex,
 		loader: registrationInfoLoader,
+	});
+
+	const instanceConfigAgentRoute = createRoute({
+		getParentRoute: () => instanceConfigRoute,
+		path: 'agent',
+		head: () => ({ meta: [{ title: 'Agent — Harper Fabric' }] }),
+		component: ConfigAgentIndex,
 	});
 
 	const instanceConfigAiModelsRoute = createRoute({
@@ -197,6 +205,7 @@ export function createConfigRouteTree(instanceLayoutRoute: ReturnType<typeof cre
 
 		instanceConfigExtensionRoute,
 
+		instanceConfigAgentRoute,
 		instanceConfigAiModelsRoute,
 
 		instanceConfigBackupsRoute,

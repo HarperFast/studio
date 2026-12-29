@@ -337,4 +337,13 @@ describe('BoundedMarkdownParser in a thread', () => {
 		await parseWatching(`${repeat('*_', 4_999)}a${repeat('_*', 4_999)}`);
 		expect((await parseWatching('Plain text.')).parsed).toMatchObject({ hast: { type: 'root' } });
 	}, 20_000);
+
+	it('reads one body both ways at once, with its raw HTML as text and without it', async () => {
+		const [kept, dropped] = await Promise.all([
+			parser.parse('Use <port>.', undefined, undefined, true),
+			parser.parse('Use <port>.'),
+		]);
+		expect(JSON.stringify(kept)).toContain('<port>');
+		expect(JSON.stringify(dropped)).not.toContain('<port>');
+	}, 20_000);
 });

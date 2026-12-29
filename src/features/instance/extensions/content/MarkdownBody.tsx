@@ -132,9 +132,15 @@ const COMPONENTS = {
 /**
  * A body of Markdown; `name`, its section's title, names its fenced blocks' copy buttons. Until it is read
  * the section is empty and busy; read again, it keeps showing what it last read meanwhile. A section that
- * goes, or changes its body, stops waiting, so a read no section needs stops too.
+ * goes, or changes its body, stops waiting, so a read no section needs stops too. `drawAsText` is for a body
+ * that must not lose any of its words: it draws one that is refused, and raw HTML stays in as text.
  */
-export const MarkdownBody = memo(function MarkdownBody({ markdown, name }: { markdown: string; name?: string }) {
+export const MarkdownBody = memo(function MarkdownBody({ markdown, name, drawAsText }: {
+	markdown: string;
+	name?: string;
+	drawAsText?: (markdown: string) => ReactNode;
+}) {
+	const keepHtml = drawAsText !== undefined;
 	const [read, setRead] = useState<{ markdown: string; name?: string; parsed: ParsedMarkdown; serial: number }>();
 	useEffect(() => {
 		const waiting = new AbortController();
@@ -143,9 +149,10 @@ export const MarkdownBody = memo(function MarkdownBody({ markdown, name }: { mar
 				setRead((last) => ({ markdown, name, parsed, serial: (last?.serial ?? 0) + 1 }));
 			}
 		};
-		void markdownParser.parse(markdown, name, waiting.signal).then(show, () => show({ refused: UNAVAILABLE }));
+		void markdownParser.parse(markdown, name, waiting.signal, keepHtml)
+			.then(show, () => show({ refused: UNAVAILABLE }));
 		return () => waiting.abort();
-	}, [markdown, name]);
+	}, [markdown, name, keepHtml]);
 	const parsed = read?.parsed;
 	const drawn = useMemo(
 		() =>
@@ -170,7 +177,14 @@ export const MarkdownBody = memo(function MarkdownBody({ markdown, name }: { mar
 		<div className="grid gap-3 text-sm leading-relaxed" aria-busy={busy || undefined}>
 			{read && (
 				<div key={read.serial} className="contents">
-					{'refused' in read.parsed ? <LimitNote reason={read.parsed.refused} /> : drawn}
+					{'refused' in read.parsed
+						? (
+							<>
+								<LimitNote reason={read.parsed.refused} />
+								{drawAsText?.(read.markdown)}
+							</>
+						)
+						: drawn}
 				</div>
 			)}
 		</div>

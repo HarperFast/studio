@@ -161,8 +161,9 @@ function labelCodeBlocks(tree: MdastNode, name: string | undefined): void {
 /**
  * Reads a body into elements to draw, or why it isn't drawn. Unbounded in time: run it where it can be
  * stopped (markdownParser.ts). `name`, its section's title, names its fenced blocks' copy buttons.
+ * `keepHtml` leaves raw HTML in as text, where a body must not lose any of its words.
  */
-export function parseMarkdown(markdown: string, name?: string): ParsedMarkdown {
+export function parseMarkdown(markdown: string, name?: string, keepHtml = false): ParsedMarkdown {
 	if (deepestLineNesting(markdown) > MAX_MARKDOWN_NESTING) {
 		return { refused: TOO_DEEP };
 	}
@@ -174,7 +175,9 @@ export function parseMarkdown(markdown: string, name?: string): ParsedMarkdown {
 		}
 		labelCodeBlocks(tree, name);
 		// Without allowDangerousHtml, raw HTML never becomes an element.
-		const hast = unified().use(remarkRehype).runSync(tree as never) as HastRoot;
+		const hast = unified().use(remarkRehype, {
+			handlers: keepHtml ? { html: (_state, { value }: { value: string }) => ({ type: 'text', value }) } : {},
+		}).runSync(tree as never) as HastRoot;
 		return { hast: sanitizeMarkdownTree(hast) };
 	} catch {
 		// Deep enough nesting the line check can't see overflows the parser's stack.
