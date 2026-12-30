@@ -26,6 +26,8 @@ import init from '../../functions/app/init';
 import refreshUser from '../../functions/app/refreshUser';
 import changeFavIcon from '../../functions/app/changeFavIcon';
 import AuthLayout from '../auth/AuthLayout';
+import NewOrg from '../organizations/new';
+import NewInstance from '../instances/new';
 
 const TopNav = lazy(() => import(/* webpackChunkName: "topnav" */ '../TopNav'));
 const SignUp = lazy(() => import(/* webpackChunkName: "signUp" */ '../auth/SignUp'));
@@ -33,9 +35,7 @@ const SignIn = lazy(() => import(/* webpackChunkName: "signIn" */ '../auth/SignI
 const UpdatePassword = lazy(() => import(/* webpackChunkName: "updatePassword" */ '../auth/UpdatePassword'));
 const Organization = lazy(() => import(/* webpackChunkName: "organization" */ '../organization'));
 const Organizations = lazy(() => import(/* webpackChunkName: "organizations" */ '../organizations'));
-const NewOrg = lazy(() => import(/* webpackChunkName: "newOrg" */ '../organizations/new'));
 const Instances = lazy(() => import(/* webpackChunkName: "instances" */ '../instances'));
-const NewInstance = lazy(() => import(/* webpackChunkName: "newInstance" */ '../instances/new'));
 const Instance = lazy(() => import(/* webpackChunkName: "instance" */ '../instance'));
 const Profile = lazy(() => import(/* webpackChunkName: "profile" */ '../profile'));
 

@@ -26,6 +26,11 @@ export default ({
 			return setPersistedUser({});
 		}
 
+		// These pages only redirect to Fabric, so they don't wait for the saved user.
+		if (/^\/(organizations|o\/[^/]+\/instances)\/new(\/|$)/.test(currentPath)) {
+			return setFetchingUser(false);
+		}
+
 		if (['/sign-in'].includes(currentPath)) {
 			return navigate('/');
 		}
