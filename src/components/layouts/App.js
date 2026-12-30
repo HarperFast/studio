@@ -20,13 +20,11 @@ import ErrorFallbackAuth from '../shared/ErrorFallbackAuth';
 
 import getProducts from '../../functions/api/lms/getProducts';
 import getRegions from '../../functions/api/lms/getRegions';
-import getWavelengthRegions from '../../functions/api/lms/getWavelengthRegions';
 import getCurrentVersion from '../../functions/api/lms/getCurrentVersion';
 import checkVersion from '../../functions/app/checkVersion';
 import init from '../../functions/app/init';
 import refreshUser from '../../functions/app/refreshUser';
 import changeFavIcon from '../../functions/app/changeFavIcon';
-import getAkamaiRegions from '../../functions/api/lms/getAkamaiRegions';
 import AuthLayout from '../auth/AuthLayout';
 
 const TopNav = lazy(() => import(/* webpackChunkName: "topnav" */ '../TopNav'));
@@ -35,7 +33,9 @@ const SignIn = lazy(() => import(/* webpackChunkName: "signIn" */ '../auth/SignI
 const UpdatePassword = lazy(() => import(/* webpackChunkName: "updatePassword" */ '../auth/UpdatePassword'));
 const Organization = lazy(() => import(/* webpackChunkName: "organization" */ '../organization'));
 const Organizations = lazy(() => import(/* webpackChunkName: "organizations" */ '../organizations'));
+const NewOrg = lazy(() => import(/* webpackChunkName: "newOrg" */ '../organizations/new'));
 const Instances = lazy(() => import(/* webpackChunkName: "instances" */ '../instances'));
+const NewInstance = lazy(() => import(/* webpackChunkName: "newInstance" */ '../instances/new'));
 const Instance = lazy(() => import(/* webpackChunkName: "instance" */ '../instance'));
 const Profile = lazy(() => import(/* webpackChunkName: "profile" */ '../profile'));
 
@@ -63,8 +63,6 @@ function App() {
 	const theme = useStoreState(appState, (s) => s.theme);
 	const products = useStoreState(appState, (s) => s.products);
 	const regions = useStoreState(appState, (s) => s.regions);
-	const wavelengthRegions = useStoreState(appState, (s) => s.wavelengthRegions);
-	const akamaiRegions = useStoreState(appState, (s) => s.akamaiRegions);
 	const version = useStoreState(appState, (s) => s.version);
 	const [fetchingUser, setFetchingUser] = useState(true);
 	const [showVersionAlert, setShowVersionAlert] = useState(false);
@@ -121,8 +119,6 @@ function App() {
 	useInterval(() => {
 		if (!products) getProducts();
 		if (!regions) getRegions();
-		if (!wavelengthRegions) getWavelengthRegions();
-		if (!akamaiRegions) getAkamaiRegions();
 	}, config.refresh_content_interval);
 
 	useInterval(() => {
@@ -144,13 +140,16 @@ function App() {
 					<ErrorBoundary FallbackComponent={loggedIn ? ErrorFallback : ErrorFallbackAuth}>
 						<Suspense fallback={<Loader header="Loading..." spinner />}>
 							<Routes>
+								<Route element={<NewOrg />} path="/organizations/new" />
+								<Route element={<NewInstance />} path="/o/:customer_id/instances/new/*" />
+								<Route element={<Navigate to="/" replace />} path="/reset-password" />
 								{loggedIn ? (
 									<>
 										<Route element={isMaintenance ? <Maintenance /> : <UpdatePassword />} path="/update-password" />
 										<Route element={isMaintenance ? <Maintenance /> : <Profile />} path="/profile/*" />
 										<Route element={isMaintenance ? <Maintenance /> : <ValidatedRoute auth={auth} />}>
 											<Route element={<Instance />} path="/o/:customer_id/i/:compute_stack_id/*" />
-											<Route element={<Instances />} path="/o/:customer_id/instances/:action?/:purchaseStep?" />
+											<Route element={<Instances />} path="/o/:customer_id/instances/:action?" />
 											<Route element={<Organization />} path="/o/:customer_id/*" />
 										</Route>
 										<Route element={isMaintenance ? <Maintenance /> : <Organizations />} path="/:list?/:action?" />
@@ -160,7 +159,6 @@ function App() {
 									<Route element={<AuthLayout />}>
 										<Route element={<SignIn />} path="/" />
 										<Route element={config.maintenance ? <Maintenance /> : <SignUp />} path="/sign-up" />
-										<Route element={<Navigate to="/" replace />} path="/reset-password" />
 										<Route path="*" element={<Navigate to={`/?redirect=${pathname}${search}`} replace />} />
 									</Route>
 								)}

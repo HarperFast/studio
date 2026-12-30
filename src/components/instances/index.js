@@ -12,7 +12,6 @@ import InstanceList from './list/InstanceList';
 import NewInstanceCard from './list/NewInstanceCard';
 import NoInstancesCard from './list/NoInstancesCard';
 import SubNav from './SubNav';
-import NewInstanceModal from './new';
 import getInstances from '../../functions/api/lms/getInstances';
 import Loader from '../shared/Loader';
 import getCustomer from '../../functions/api/lms/getCustomer';
@@ -74,13 +73,10 @@ function InstancesIndex() {
 		<div id="instances">
 			<SubNav refreshInstances={refreshInstances} unlimitedLocalInstall={unlimited_local_install} unPaid={is_unpaid} />
 			{isOrgUser && instances ? (
-				<>
-					<Row>
-						{isOrgOwner ? <NewInstanceCard /> : !instances?.length ? <NoInstancesCard /> : null}
-						<InstanceList />
-					</Row>
-					{action === 'new' && instances && <NewInstanceModal />}
-				</>
+				<Row>
+					{isOrgOwner ? <NewInstanceCard /> : !instances?.length ? <NoInstancesCard /> : null}
+					<InstanceList />
+				</Row>
 			) : (
 				<Loader header="loading instances" spinner />
 			)}
