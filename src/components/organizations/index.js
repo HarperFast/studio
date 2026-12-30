@@ -9,13 +9,12 @@ import appState from '../../functions/state/appState';
 import SubNav from './SubNav';
 import OrgList from './list/OrgList';
 import NewOrgCard from './list/NewOrgCard';
-import NewOrgModal from './new';
 import Loader from '../shared/Loader';
 import addError from '../../functions/api/lms/addError';
 import ErrorFallbackCard from '../shared/ErrorFallbackCard';
 
 function OrganizationsIndex() {
-	const { list, action } = useParams();
+	const { list } = useParams();
 	const navigate = useNavigate();
 	const auth = useStoreState(appState, (s) => s.auth);
 
@@ -52,7 +51,6 @@ function OrganizationsIndex() {
 			) : (
 				<Loader header="loading organizations" spinner />
 			)}
-			{action === 'new' && <NewOrgModal />}
 		</div>
 	);
 }

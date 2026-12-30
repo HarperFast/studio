@@ -1,8 +1,6 @@
 import getCurrentVersion from '../api/lms/getCurrentVersion';
 import getProducts from '../api/lms/getProducts';
 import getRegions from '../api/lms/getRegions';
-import getWavelengthRegions from '../api/lms/getWavelengthRegions';
-import getAkamaiRegions from '../api/lms/getAkamaiRegions';
 import appState from '../state/appState';
 import refreshUser from './refreshUser';
 import config from '../../config';
@@ -18,6 +16,9 @@ export default ({
 	controller,
 }) => {
 	getThemes(persistedUser.theme);
+
+	// Drafts left by the removed new instance form can hold an instance admin password.
+	localStorage.removeItem('newInstance');
 
 	if (!config.is_local_studio) {
 		if (['/sign-up', '/resend-registration-email'].includes(currentPath)) {
@@ -38,8 +39,6 @@ export default ({
 		getCurrentVersion();
 		getProducts();
 		getRegions();
-		getWavelengthRegions();
-		getAkamaiRegions();
 
 		return appState.update((s) => {
 			s.auth = { email: persistedUser?.email, pass: persistedUser?.pass };
