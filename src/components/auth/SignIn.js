@@ -121,10 +121,13 @@ function SignIn() {
 							Sign In
 						</Button>
 					</Form>
-					<div className="px-4 mt-3 d-flex justify-content-between">
+					<div className="px-4 mt-3">
 						<NavLink to="https://fabric.harper.fast/#/sign-up" className="login-nav-link d-inline-block">
 							Sign Up for Free
 						</NavLink>
+					</div>
+					<div className="px-4 mt-3 text-small">
+						Forgot your password? Email <a href="mailto:support@harperdb.io">support@harperdb.io</a>.
 					</div>
 				</>
 			)}
