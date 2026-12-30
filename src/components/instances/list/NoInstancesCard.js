@@ -10,7 +10,7 @@ function NoInstancesCard() {
 					<div className="my-4">
 						<i className="fa fa-2x fa-exclamation-circle" />
 					</div>
-					<span>Organization Admins Must Add Them</span>
+					<span>New Clusters Are Created On Harper Fabric</span>
 				</CardBody>
 			</Card>
 		</Col>
