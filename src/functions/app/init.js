@@ -20,7 +20,7 @@ export default ({
 	getThemes(persistedUser.theme);
 
 	if (!config.is_local_studio) {
-		if (['/sign-up', '/reset-password', '/resend-registration-email'].includes(currentPath)) {
+		if (['/sign-up', '/resend-registration-email'].includes(currentPath)) {
 			setFetchingUser(false);
 			return setPersistedUser({});
 		}

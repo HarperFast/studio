@@ -125,9 +125,6 @@ function SignIn() {
 						<NavLink to="https://fabric.harper.fast/#/sign-up" className="login-nav-link d-inline-block">
 							Sign Up for Free
 						</NavLink>
-						<NavLink to="/reset-password" className="login-nav-link d-inline-block">
-							Reset Password
-						</NavLink>
 					</div>
 				</>
 			)}
