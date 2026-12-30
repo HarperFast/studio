@@ -101,7 +101,7 @@ describe('ApiExplorer', () => {
 	it('shows the method selector and session log-in under Try it out, defaulting to Log in (locked)', () => {
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		// Method selector (Log in is the default) plus the primary session log-in action.
 		expect(screen.getByRole('button', { name: 'Basic' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Bearer token' })).toBeTruthy();
@@ -114,7 +114,7 @@ describe('ApiExplorer', () => {
 		const onSessionMint = vi.fn().mockResolvedValue('session-tok');
 		renderExplorer({ onSessionMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: /authorize with your current session/i }));
 
 		expect(await screen.findByText(/Credential set —/)).toBeTruthy();
@@ -133,7 +133,7 @@ describe('ApiExplorer', () => {
 		const onCredentialMint = vi.fn().mockResolvedValue('cred-token');
 		renderExplorer({ onCredentialMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'bob' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Authorize' }));
@@ -152,7 +152,7 @@ describe('ApiExplorer', () => {
 		);
 		renderExplorer({ onSessionMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: /authorize with your current session/i }));
 		// Switch to Basic and apply a credential while the session mint is still pending.
 		fireEvent.click(screen.getByRole('button', { name: 'Basic' }));
@@ -173,7 +173,7 @@ describe('ApiExplorer', () => {
 	it('does not present a manually pasted Bearer token as a session login when Log in is selected', () => {
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: 'Bearer token' }));
 		fireEvent.change(screen.getByLabelText('Token'), { target: { value: 'pasted' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Authorize' }));
@@ -188,7 +188,7 @@ describe('ApiExplorer', () => {
 		const onSessionMint = vi.fn().mockRejectedValue(new Error('proxy unauthorized'));
 		renderExplorer({ onSessionMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: /authorize with your current session/i }));
 
 		expect(await screen.findByText('proxy unauthorized')).toBeTruthy();
@@ -198,7 +198,7 @@ describe('ApiExplorer', () => {
 	it('hides the password fallback when no direct instance URL is available', () => {
 		renderExplorer({ onCredentialMint: null });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		expect(screen.getByRole('button', { name: /authorize with your current session/i })).toBeTruthy();
 		expect(screen.queryByText('Or use different credentials')).toBeNull();
 	});
@@ -215,7 +215,7 @@ describe('ApiExplorer', () => {
 	it('Clear empties the Basic form and drops the stored credential', () => {
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: 'Basic' }));
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'carol' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } });
@@ -232,7 +232,7 @@ describe('ApiExplorer', () => {
 		const onCredentialMint = vi.fn().mockResolvedValue('tok-1');
 		renderExplorer({ onCredentialMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'dave' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw1' } });
 
@@ -265,7 +265,7 @@ describe('ApiExplorer', () => {
 		);
 		renderExplorer({ onCredentialMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Authorize' }));
@@ -293,7 +293,7 @@ describe('ApiExplorer', () => {
 		);
 		renderExplorer({ onCredentialMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Authorize' }));
@@ -322,7 +322,7 @@ describe('ApiExplorer', () => {
 		);
 		renderExplorer({ onCredentialMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Authorize' }));
@@ -345,7 +345,7 @@ describe('ApiExplorer', () => {
 	it('empties the form on a same-tab sign-out, which fires no storage event', async () => {
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 
@@ -374,7 +374,7 @@ describe('ApiExplorer', () => {
 			/>,
 		);
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: /authorize with your current session/i }));
 
 		await waitFor(() => expect(storedAuth().auth).toEqual({ type: 'bearer', token: 'minted-for-instance' }));
@@ -386,7 +386,7 @@ describe('ApiExplorer', () => {
 	it('clears the stored credential when another tab signs the entity out (cross-tab)', async () => {
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: /authorize with your current session/i }));
 		expect(await screen.findByText(/Credential set —/)).toBeTruthy();
 
@@ -403,7 +403,7 @@ describe('ApiExplorer', () => {
 	it('empties the typed credentials when another tab signs the entity out', () => {
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 
@@ -421,7 +421,7 @@ describe('ApiExplorer', () => {
 	it('leaves the typed credentials alone when a different entity is signed out', () => {
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 
@@ -443,7 +443,7 @@ describe('ApiExplorer', () => {
 		localStorage.setItem('Studio:ExplorerAuthEpoch', JSON.stringify({ 'ins-test': 4 }));
 		renderExplorer();
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 
@@ -466,7 +466,7 @@ describe('ApiExplorer', () => {
 		);
 		renderExplorer({ onCredentialMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'alice' } });
 		fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
 		fireEvent.click(screen.getByRole('button', { name: 'Authorize' }));
@@ -500,7 +500,7 @@ describe('ApiExplorer', () => {
 		);
 		renderExplorer({ onSessionMint });
 		fireEvent.click(screen.getByRole('button', { name: /authorize/i }));
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.click(screen.getByRole('button', { name: /authorize with your current session/i }));
 
 		// Full logout while the mint is pending bumps the entity's auth epoch.
@@ -545,7 +545,7 @@ describe('ApiExplorer', () => {
 		// exercises the path-input → built-request wiring.
 		fireEvent.click(screen.getByRole('button', { name: 'post' }));
 		// Radix tabs use automatic (focus-based) activation.
-		fireEvent.focus(screen.getByRole('tab', { name: 'Try it out' }));
+		fireEvent.mouseDown(screen.getByRole('tab', { name: 'Try it out' }), { button: 0 });
 		fireEvent.change(screen.getByPlaceholderText('id'), { target: { value: '42' } });
 		expect(screen.getByText('http://localhost:9926/game/42')).toBeTruthy();
 	});
