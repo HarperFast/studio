@@ -6,7 +6,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 
 import appState from '../../../functions/state/appState';
 
-import CouponForm from '../../shared/CouponForm';
+import ContactSupport from '../../shared/ContactSupport';
 import ErrorFallback from '../../shared/ErrorFallback';
 import addError from '../../../functions/api/lms/addError';
 
@@ -21,7 +21,7 @@ function Coupons() {
 		>
 			<Card className="my-3">
 				<CardBody>
-					<CouponForm />
+					<ContactSupport to="redeem a coupon" />
 					{stripe_coupons?.length ? (
 						<div className="mt-2">
 							{stripe_coupons.map((coupon) => (
