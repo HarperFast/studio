@@ -1,5 +1,5 @@
 import React, { useEffect, useCallback } from 'react';
-import { Row, Col } from 'reactstrap';
+import { Row, Col, Card, CardBody } from 'reactstrap';
 import { useStoreState } from 'pullstate';
 import useInterval from 'use-interval';
 import { useParams } from 'react-router-dom';
@@ -7,7 +7,7 @@ import { useParams } from 'react-router-dom';
 import appState from '../../../functions/state/appState';
 import DataTable from './Datatable';
 import EditUser from './Edit';
-import AddUserForm from './Add';
+import ContactSupport from '../../shared/ContactSupport';
 import getUsers from '../../../functions/api/lms/getUsers';
 import config from '../../../config';
 import getCustomer from '../../../functions/api/lms/getCustomer';
@@ -39,10 +39,11 @@ function UsersIndex() {
 		<Row>
 			<Col xl="3" lg="4" md="5" xs="12">
 				<span className="floating-card-header">add org user</span>
-				<AddUserForm
-					refreshUsers={refreshUsers}
-					userEmails={users && users.map((u) => u.orgs[0].status !== 'declined' && u)}
-				/>
+				<Card className="my-3">
+					<CardBody>
+						<ContactSupport to="add a user to this organization" />
+					</CardBody>
+				</Card>
 			</Col>
 			<Col xl="9" lg="8" md="7" xs="12" className="pb-5">
 				{thisUser ? <EditUser userEmail={thisUser.email} /> : <DataTable refreshUsers={refreshUsers} />}
