@@ -318,8 +318,8 @@ importers:
         specifier: ^2.3.6
         version: 2.3.7(supports-color@7.2.0)
       html-to-image:
-        specifier: ^1.11.13
-        version: 1.11.13
+        specifier: ^2.0.0
+        version: 2.3.105
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1
@@ -3757,8 +3757,8 @@ packages:
     resolution: {integrity: sha512-UikN5yr7xsCDAq87Or5or0PAlD3HJJOKVzM05az588WnpDJ4Ux7a2A53Qi6gofGg2/EtvF/H4hCi/TXfCW4Y6w==}
     engines: {node: ^22.13.0 || >=24.0.0}
 
-  html-to-image@1.11.13:
-    resolution: {integrity: sha512-cuOPoI7WApyhBElTTb9oqsawRvZ0rHhaHwghRLlTuffoD1B2aDemlCruLeZrUIIdvG7gs9xeELEPm6PhuASqrg==}
+  html-to-image@2.3.105:
+    resolution: {integrity: sha512-GJMbqP0O5gOXaKuEWbcPZgKycn3ePbehv3lbsgAmMTPBI6IWifNf+Xk0EzKFMzDobgsOcOh0NjFk+1VAlhCq0Q==}
 
   html-url-attributes@3.0.1:
     resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
@@ -8459,7 +8459,7 @@ snapshots:
     transitivePeerDependencies:
       - '@noble/hashes'
 
-  html-to-image@1.11.13: {}
+  html-to-image@2.3.105: {}
 
   html-url-attributes@3.0.1: {}
 
