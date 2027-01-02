@@ -11,7 +11,6 @@ import { defaultClusterUsername } from '@/config/constants';
 import { authStore } from '@/features/auth/store/authStore';
 import { useClusterPreset } from '@/features/clusters/presets/usePresetSetup';
 import { useCloudAuth } from '@/hooks/useAuth';
-import { AddUserFormSchema } from '@/integrations/api/instance/auth/addUserFormSchema';
 import { useInstanceResetPasswordMutation } from '@/integrations/api/instance/auth/useInstanceResetPasswordMutation';
 import { buildAbsoluteLinkToPage } from '@/lib/urls/buildAbsoluteLinkToPage';
 import { getOperationsUrlForCluster } from '@/lib/urls/getOperationsUrlForCluster';
@@ -25,7 +24,9 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { allClusterInstancesRunning } from './allInstancesRunning';
+import { FinishSetupFormSchema } from './finishSetupFormSchema';
 import { getClusterInfoQueryOptions, markClusterPasswordSet } from './queries/getClusterInfoQuery';
+import { clusterKeyPending, sealedSetupCapability } from './sealedSetup';
 import { clusterSignInIds } from './terminatedClusterSignIns';
 
 export function FinishSetup() {
@@ -44,7 +45,7 @@ export function FinishSetup() {
 	const router = useRouter();
 
 	const methods = useForm({
-		resolver: zodResolver(AddUserFormSchema),
+		resolver: zodResolver(FinishSetupFormSchema),
 		defaultValues: {
 			confirmPassword: '',
 			password: '',
@@ -59,11 +60,13 @@ export function FinishSetup() {
 	}, [setFocus]);
 
 	const tempPassword = cluster?.instances?.find(i => i.tempPassword)?.tempPassword;
+	const sealedSetup = useMemo(() => sealedSetupCapability(cluster), [cluster]);
+	const keyPending = useMemo(() => clusterKeyPending(cluster), [cluster]);
 	const instancesReady = allClusterInstancesRunning(cluster);
 
 	const { mutate: submitInstanceResetPassword, isPending, isSuccess } = useInstanceResetPasswordMutation();
 
-	const submitForm = useCallback(async (formData: z.infer<typeof AddUserFormSchema>) => {
+	const submitForm = useCallback(async (formData: z.infer<typeof FinishSetupFormSchema>) => {
 		if (!operationsUrl) {
 			toast.error('Cluster is not yet fully loaded, please wait a moment before trying to sign in.');
 			return;
@@ -78,6 +81,8 @@ export function FinishSetup() {
 			clusterId,
 			newPassword: formData.password,
 			tempPassword,
+			sealedSetup: sealedSetup ?? undefined,
+			clusterKeyPending: keyPending,
 			initialUsername: defaultClusterUsername,
 			desiredUsername: formData.username,
 		}, {
@@ -87,7 +92,10 @@ export function FinishSetup() {
 						? "Admin user created. You're now signed in to your cluster."
 						: 'Admin user created. Connect to your cluster to continue.',
 				);
-				authStore.setUserForEntity(cluster!, user);
+				// Signed out, the mutation already cleared the store, and a connect that replaced setup's own must be kept.
+				if (user) {
+					authStore.setUserForEntity(cluster!, user);
+				}
 				// The mutation already told CM the password changed (resetPasswordUpdater); reflect
 				// that in the cached cluster before navigating so ClusterHome's resetPassword guard
 				// doesn't bounce us back here off a stale poll.
@@ -108,12 +116,14 @@ export function FinishSetup() {
 		cluster,
 		clusterId,
 		instancesReady,
+		keyPending,
 		navigate,
 		operationsUrl,
 		preset,
 		queryClient,
 		redirect,
 		router,
+		sealedSetup,
 		submitInstanceResetPassword,
 		tempPassword,
 	]);

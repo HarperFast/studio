@@ -1,5 +1,6 @@
 import { UnconfirmedWriteError } from '@/features/instance/extensions/dataSource';
 import { ImportJobError, ImportJobUnconfirmedError } from '@/integrations/api/instance/database/getJob';
+import { SealedOperationError, UnreadableSealedAnswerError } from '@/integrations/api/instance/sealedOperation';
 import {
 	RESTART_UNCONFIRMED_MESSAGE,
 	RESTART_UNCONFIRMED_TITLE,
@@ -480,6 +481,89 @@ describe('a write that got no verdict', () => {
 			description: UNANSWERED_WRITE_MESSAGE,
 			message: UNANSWERED_WRITE_MESSAGE,
 		});
+	});
+
+	it('counts an unanswered sealed operation as a write, whatever it sealed', () => {
+		expect(describeError(gatewayTimeout(sent({ operation: 'encrypted_operation', envelope: 'enc:v1:x' }))))
+			.toMatchObject({
+				title: OUTCOME_UNKNOWN_TITLE,
+			});
+	});
+
+	it('includes a sealed operation that ran but could not return its result', () => {
+		const executed = new SealedOperationError('drop_user', {
+			status: 500,
+			body: { error: 'serialization failed' },
+			executed: true,
+		});
+		expect(describeError(executed)).toMatchObject({
+			title: OUTCOME_UNKNOWN_TITLE,
+			description:
+				'The cluster ran drop_user but could not return its result. Check whether it took effect before you try again.',
+		});
+		expect(shouldToastOwnFailure(executed)).toBe(false);
+	});
+
+	it('includes a sealed operation whose answer could not be read', () => {
+		const unreadable = new UnreadableSealedAnswerError('drop_user', new Error('tag'));
+		expect(describeError(unreadable)).toMatchObject({ title: OUTCOME_UNKNOWN_TITLE });
+		expect(shouldToastOwnFailure(unreadable)).toBe(false);
+	});
+
+	it("treats a sealed write the node answered with a gateway's status as one that may have run, but not a read", () => {
+		const write = new SealedOperationError('drop_user', { status: 503, body: { error: 'worker exited' } });
+		expect(describeError(write)).toMatchObject({ title: OUTCOME_UNKNOWN_TITLE });
+		const read = new SealedOperationError('list_users', { status: 503, body: { error: 'worker exited' } });
+		expect(shouldToastOwnFailure(read)).toBe(true);
+	});
+
+	it('reads the text of a plaintext answer a sealed read got instead, in either body shape', () => {
+		const config = sent({ operation: 'encrypted_operation' });
+		const problem = new UnreadableSealedAnswerError('list_users', gatewayTimeout(config));
+		expect(describeError(problem)).toMatchObject({
+			title: 'GATEWAY_TIMEOUT',
+			message: 'Proxied operation timed out after 30s',
+		});
+		const custody = new AxiosError(
+			'Request failed with status code 503',
+			AxiosError.ERR_BAD_RESPONSE,
+			config,
+			undefined,
+			{
+				status: 503,
+				statusText: '',
+				data: { error: 'secrets custody is not initialized on this node' },
+				headers: {},
+				config,
+			},
+		);
+		expect(describeError(new UnreadableSealedAnswerError('list_users', custody)).message).toBe(
+			'secrets custody is not initialized on this node',
+		);
+	});
+
+	it('leaves a sealed read that may have run to the usual extraction', () => {
+		const unreadable = new UnreadableSealedAnswerError('list_users', new Error('tag'));
+		expect(describeError(unreadable)).toMatchObject({ description: unreadable.message });
+		expect(shouldToastOwnFailure(unreadable)).toBe(true);
+		const executed = new SealedOperationError('list_users', { status: 500, body: {}, executed: true });
+		expect(shouldToastOwnFailure(executed)).toBe(true);
+	});
+
+	it("describes a sealed operation's own refusal by its text, as a plain failure", () => {
+		const refused = new SealedOperationError('add_user', { status: 409, body: { error: 'User x already exists' } });
+		expect(describeError(refused)).toMatchObject({ description: 'User x already exists' });
+		expect(shouldToastOwnFailure(refused)).toBe(true);
+	});
+
+	it.each([
+		['a problem document', { code: 'FORBIDDEN', title: 'Not authorized', detail: 'list_users needs super_user' }, {
+			title: 'FORBIDDEN',
+			description: 'Not authorized: list_users needs super_user',
+		}],
+		['a plain string', 'custody is not initialized', { description: 'custody is not initialized' }],
+	])('keeps the text of a sealed refusal whose body is %s', (_, body, expected) => {
+		expect(describeError(new SealedOperationError('list_users', { status: 403, body }))).toMatchObject(expected);
 	});
 
 	it('leaves a read with the same failure to the usual extraction', () => {
