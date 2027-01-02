@@ -1,6 +1,7 @@
 import { defaultClusterUsername } from '@/config/constants';
 import { connectsThroughProxy, getInstanceClient } from '@/config/getInstanceClient';
 import { authStore } from '@/features/auth/store/authStore';
+import { getClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { resetPasswordUpdater } from '@/features/cluster/queries/resetPasswordUpdater';
 import { SealedSetupCapability } from '@/features/cluster/sealedSetup';
 import { LocalUser } from '@/integrations/api/api.patch';
@@ -212,6 +213,13 @@ async function finishSetupSealed(
 		}
 		return listed as LocalUser[];
 	};
+	// The proxy can still delete users once setup is done, so a form left open must not reach the finished cluster's admin.
+	const assertSetupPending = async () => {
+		throwIfSignedOut();
+		if (!(await getClusterInfo(clusterId)).resetPassword) {
+			throw new Error("This cluster's setup is already finished.");
+		}
+	};
 	const writeAdmin = async (afterConflict: boolean): Promise<void> => {
 		if (activeAdminNamed(await listUsers(), desiredUsername)) {
 			await seal({ operation: 'alter_user', username: desiredUsername, password: newPassword });
@@ -233,6 +241,7 @@ async function finishSetupSealed(
 			await writeAdmin(true);
 		}
 	};
+	await assertSetupPending();
 	await writeAdmin(false);
 	// With the typed credentials the node names the admin, not its first stored super user; and a wrong password stops
 	// setup while the provisioning account still exists.
@@ -256,6 +265,7 @@ async function finishSetupSealed(
 		if (pass === MAX_DROP_PASSES) {
 			throw new Error("Couldn't finish setup: the cluster still has another super user. Try again.");
 		}
+		await assertSetupPending();
 		for (const { username } of others) {
 			try {
 				await seal({ operation: 'drop_user', username });

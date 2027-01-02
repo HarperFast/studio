@@ -156,21 +156,23 @@ super user someone added through the proxy before finishing setup. Users without
 running at once are not serialized, and Harper's refusal to drop the last active super user does not settle them: it
 checks and then deletes, so two drops at once can both pass and leave no admin at all. So setup lists the users again
 after the drops and sends the PATCH only once its own admin is the one super user left; otherwise the cluster stays
-pending setup and a retry adds the admin again. A retry sent to a new leader before an earlier attempt's admin
-replicated to it can still miss that admin. A sign-out of the cluster stops setup before its next request, a retried one
-or a key refetch included, and before the PATCH; a retry resumes from there. The form's own name, already there, is
-adopted only if it is an active super user, and `alter_user` sets the typed password; an `add_user` answering that the
-name already exists (an earlier attempt's copy arrived after the list) reads the list once more and adopts it the same
-way. A `drop_user` answering "does not exist" means another attempt deleted it first. The node answers a timestamp
-outside its window with its own clock and an envelope for another key with its fingerprint; each is retried once, with
-the offset remembered for the session and the key fetched again. A sealed write that ran but could not return its result
-(`executed`), or whose answer could not be read, is reported as an unknown outcome, like an unanswered write, since the
-user may have been created or dropped all the same; a sealed read in that state (`list_users`), or whose request got no
-sealed answer, is only a failed read, which keeps the text of any plaintext answer the proxy or node sent instead. A
-sealed write the node itself answered with 502, 503 or 504 reads as an unknown outcome too, since Harper answers those
-when the worker running it exits. A node's plaintext 503 also reads as an unknown outcome, since the toast cannot tell
-it from a gateway's, though a refusal before admission ran nothing and is safe to retry. There is no plaintext fallback:
-a node without custody or a refused envelope stops setup.
+pending setup and a retry adds the admin again. The proxy can delete users after setup too, so setup reads the cluster
+record afresh before its first write and before each round of drops, and stops if `resetPassword` is already clear: a
+form left open must not delete the admin a finished setup kept. A retry sent to a new leader before an earlier attempt's
+admin replicated to it can still miss that admin. A sign-out of the cluster stops setup before its next request, a
+retried one or a key refetch included, and before the PATCH; a retry resumes from there. The form's own name, already
+there, is adopted only if it is an active super user, and `alter_user` sets the typed password; an `add_user` answering
+that the name already exists (an earlier attempt's copy arrived after the list) reads the list once more and adopts it
+the same way. A `drop_user` answering "does not exist" means another attempt deleted it first. The node answers a
+timestamp outside its window with its own clock and an envelope for another key with its fingerprint; each is retried
+once, with the offset remembered for the session and the key fetched again. A sealed write that ran but could not return
+its result (`executed`), or whose answer could not be read, is reported as an unknown outcome, like an unanswered write,
+since the user may have been created or dropped all the same; a sealed read in that state (`list_users`), or whose
+request got no sealed answer, is only a failed read, which keeps the text of any plaintext answer the proxy or node sent
+instead. A sealed write the node itself answered with 502, 503 or 504 reads as an unknown outcome too, since Harper
+answers those when the worker running it exits. A node's plaintext 503 also reads as an unknown outcome, since the toast
+cannot tell it from a gateway's, though a refusal before admission ran nothing and is safe to retry. There is no
+plaintext fallback: a node without custody or a refused envelope stops setup.
 
 ## A read-only connection is direct only, and its allowlist comes from its token
 

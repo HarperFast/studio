@@ -22,6 +22,12 @@ vi.mock('@/features/cluster/queries/resetPasswordUpdater', () => ({
 	resetPasswordUpdater: vi.fn().mockResolvedValue(undefined),
 }));
 
+const getClusterInfo = vi.fn();
+vi.mock('@/features/cluster/queries/getClusterInfoQuery', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@/features/cluster/queries/getClusterInfoQuery')>()),
+	getClusterInfo: (...args: unknown[]) => getClusterInfo(...args),
+}));
+
 // Fabric Connect as Harper answers it: the proxy mints for the first super user, which is the provisioning account
 // until it is dropped, and `user_info` answers for whoever the Bearer names.
 let provisioningAccountDropped = false;
@@ -228,6 +234,8 @@ beforeEach(() => {
 	vi.mocked(getListUsers).mockReset();
 	vi.mocked(getListUsers).mockResolvedValue([localUser(defaultClusterUsername)]);
 	fetchClusterKey.mockResolvedValue(CLUSTER_KEY);
+	getClusterInfo.mockReset();
+	getClusterInfo.mockResolvedValue({ id: 'clu-1', resetPassword: true });
 	runSealedOperation.mockImplementation((params: Parameters<SealedNode['run']>[0]) => sealedNode.run(params));
 	onInstanceLoginSubmit.mockReset();
 	onInstanceLoginSubmit.mockImplementation(async ({ username }: { username: string }) => ({
@@ -923,6 +931,36 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 
 		expect([...sealedNode.users.keys()]).toEqual([OWNER]);
 		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
+	});
+
+	it('changes nothing when another tab finished setup while this form stayed open', async () => {
+		sealedNode.users = new Map([['first@example.com', { password: 'first', superUser: true, active: true }]]);
+		getClusterInfo.mockResolvedValue({ id: 'clu-1', resetPassword: false });
+
+		await expect(sealed(OWNER)).rejects.toThrow('already finished');
+
+		expect(getClusterInfo).toHaveBeenCalledWith('clu-1');
+		expect(sealedNode.operations).toEqual([]);
+		expect([...sealedNode.users.keys()]).toEqual(['first@example.com']);
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+	});
+
+	it("keeps the finished cluster's admin when another setup finishes before this one deletes anyone", async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			const result = await sealedNode.run(params);
+			if (params.op.operation === 'add_user') {
+				sealedNode.users.delete(defaultClusterUsername);
+				sealedNode.users.set('first@example.com', { password: 'first', superUser: true, active: true });
+				getClusterInfo.mockResolvedValue({ id: 'clu-1', resetPassword: false });
+			}
+			return result;
+		});
+
+		await expect(sealed(OWNER)).rejects.toThrow('already finished');
+
+		expect(sealedNode.operations).not.toContain('drop_user');
+		expect(sealedNode.users.has('first@example.com')).toBe(true);
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
 	});
 
 	it('gives up, without finishing, when other super users keep appearing', async () => {
