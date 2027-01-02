@@ -1,10 +1,16 @@
 import { Badge } from '@/components/ui/badge';
+import { exactText } from '@/features/instance/databases/functions/formatCellValue';
+import { isRoundedNumberKey } from '@/features/instance/databases/functions/isRoundedNumberKey';
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
+import type { RecordEncoding } from '@/integrations/api/instance/database/recordEncoding';
 import { onClickStopPropagation } from '@/lib/onClickStopPropagation';
 import { buildAbsoluteLinkToDatabasePage } from '@/lib/urls/buildAbsoluteLinkToDatabasePage';
 import { Link, useParams } from '@tanstack/react-router';
 
 const MAX_CHIPS = 3;
+
+const ROUNDED_KEY_TITLE =
+	'A whole number past 2^53, which the table list may have rounded, so a link could open a different record.';
 
 /** The app's link blue (readable in both themes, unlike the near-background primary purple). */
 const linkChipClassName = 'text-blue dark:text-blue-300 border-blue/40 dark:border-blue-300/40 '
@@ -31,13 +37,17 @@ export function RelationshipCell({
 	record,
 	primaryKey,
 	info,
+	pageEncoding = 'json',
 }: {
 	value: unknown;
 	/** The full row, for the stored foreign key and the primary key (reverse-key links). */
 	record?: Record<string, unknown>;
 	primaryKey?: string;
 	info: RelationshipAttributeInfo;
+	/** How the row's page was read: a JSON page may have rounded a key past 2^53 to its neighbour's. */
+	pageEncoding?: RecordEncoding;
 }) {
+	const rounded = (key: unknown) => pageEncoding === 'json' && isRoundedNumberKey(key);
 	const params: { organizationId?: string; clusterId?: string; instanceId?: string; databaseName?: string } = useParams(
 		{ strict: false },
 	);
@@ -49,8 +59,9 @@ export function RelationshipCell({
 	}
 	const relatedTableLink = buildAbsoluteLinkToDatabasePage({ ...params, tableName: info.relatedTableName });
 	// Filter on the related table's own key pointing back at this row: all related records at once.
-	const reverseSearch = info.reverseForeignKey && rowKeyValue != null
-		? { filters: { [info.reverseForeignKey]: String(rowKeyValue) } }
+	const rowKeyText = rowKeyValue != null && !rounded(rowKeyValue) ? exactText(rowKeyValue) : undefined;
+	const reverseSearch = info.reverseForeignKey && rowKeyText !== undefined
+		? { filters: { [info.reverseForeignKey]: rowKeyText } }
 		: undefined;
 
 	if (!keyValues.length) {
@@ -65,7 +76,7 @@ export function RelationshipCell({
 					to={relatedTableLink}
 					search={reverseSearch}
 					onClick={onClickStopPropagation}
-					title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${String(rowKeyValue)}`}
+					title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${rowKeyText}`}
 				>
 					{info.relatedTableName} &rarr;
 				</Link>
@@ -75,18 +86,24 @@ export function RelationshipCell({
 	const overflow = keyValues.length - MAX_CHIPS;
 	return (
 		<span className="inline-flex gap-1 items-center">
-			{keyValues.slice(0, MAX_CHIPS).map((keyValue, index) => (
-				<Badge key={index} variant="outline" className={linkChipClassName} asChild>
-					<Link
-						to={relatedTableLink}
-						search={{ filters: { [info.relatedPrimaryKey]: String(keyValue) } }}
-						onClick={onClickStopPropagation}
-						title={`${info.relatedTableName} where ${info.relatedPrimaryKey} = ${String(keyValue)}`}
-					>
-						{String(keyValue)}
-					</Link>
-				</Badge>
-			))}
+			{keyValues.slice(0, MAX_CHIPS).map((keyValue, index) => {
+				const keyText = exactText(keyValue);
+				if (rounded(keyValue)) {
+					return <Badge key={index} variant="outline" title={ROUNDED_KEY_TITLE}>{keyText}</Badge>;
+				}
+				return (
+					<Badge key={index} variant="outline" className={linkChipClassName} asChild>
+						<Link
+							to={relatedTableLink}
+							search={{ filters: { [info.relatedPrimaryKey]: keyText } }}
+							onClick={onClickStopPropagation}
+							title={`${info.relatedTableName} where ${info.relatedPrimaryKey} = ${keyText}`}
+						>
+							{keyText}
+						</Link>
+					</Badge>
+				);
+			})}
 			{overflow > 0 && (reverseSearch
 				? (
 					<Link
@@ -94,7 +111,7 @@ export function RelationshipCell({
 						search={reverseSearch}
 						onClick={onClickStopPropagation}
 						className="text-blue dark:text-blue-300 hover:underline text-xs whitespace-nowrap"
-						title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${String(rowKeyValue)}`}
+						title={`${info.relatedTableName} where ${info.reverseForeignKey} = ${rowKeyText}`}
 					>
 						+{overflow} more
 					</Link>

@@ -1,8 +1,10 @@
+import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
 import type { AnalyticsDataPoint, DerivedMetricSpec, Series, SeriesData, TimeRange } from '../../types/analytics';
 
 /**
  * Derived: per-(path, time) error rate computed from raw `count` and `total`
- * source columns. Σ-arithmetic: errorRate = 1 − Σtotal/Σcount.
+ * source columns. Σ-arithmetic: errorRate = 1 − Σtotal/Σcount, each row's
+ * pair scaled back to totals where Harper averaged it into a bucket.
  *
  * NOT mean(1 − ratio) — that's the canonical "ratio-of-ratios" bug the spec
  * calls out (line 518). Two records with [{count: 1000, total: 990},
@@ -19,8 +21,9 @@ export function recomputeErrorRate(
 		const path = typeof r.path === 'string' ? r.path : null;
 		if (!path) { continue; }
 		if (typeof r.time !== 'number' || !Number.isFinite(r.time)) { continue; }
-		const count = typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 0;
-		const total = typeof r.total === 'number' && Number.isFinite(r.total) ? r.total : 0;
+		const rows = foldedRowCount(r);
+		const count = (typeof r.count === 'number' && Number.isFinite(r.count) ? r.count : 0) * rows;
+		const total = (typeof r.total === 'number' && Number.isFinite(r.total) ? r.total : 0) * rows;
 		let perTime = buckets.get(path);
 		if (!perTime) {
 			perTime = new Map();

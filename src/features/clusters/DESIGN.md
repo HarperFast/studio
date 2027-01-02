@@ -20,6 +20,12 @@ it again across an `await`, from a render that never saw it.
 
 SystemStatus notices have no cluster association and remain in the cloud-wide notification banner/center. Per-cluster monitoring incidents and scheduled maintenance need a scoped backend contract before the list can attribute them. The UI preserves ClusterCard's permission checks and lifecycle actions.
 
+Terminate (Remove, on a self-hosted cluster) is disabled in exactly the statuses central manager's `assertDeletable`
+refuses a delete in, PROVISIONING, UPDATING and the three in-flight container ops, with the reason shown under the item
+rather than in a tooltip, which keyboard and touch users never see (`lib/terminateRefusal.ts`, read by the card and by
+`ClusterStateMenu`). A Terminate dialog already open when the cluster moves into one of them holds its confirm the same
+way. TERMINATING is not one of them: a repeated delete is how an abandoned one is finished.
+
 # Cluster configuration
 
 The upsert page keeps a single form owner for create, edit, and version-only flows. Details submit remains inside the HTML form; payment review uses its existing click handler outside that form. The shared price summary uses the existing price calculations on both steps and follows the fields on narrow screens. `cluster-form.anon.spec.ts` pins request payloads, partial-upgrade retry, billing transitions, and responsive bounds.
@@ -38,7 +44,10 @@ which includes the moment a second region is removed. A custom region is never c
 the catalog. The correction keeps the chosen region, matching the catalog entry's name for the stored region id, and
 moves only its latency when the tier offers that region at all. It falls back to the default region only when the tier
 offers nothing there (#1275). Room for the plan ranks within each step, never across them: a full latency in the chosen
-region beats another region with room, and the form's capacity error then asks for the choice.
+region beats another region with room, and the form's capacity error then asks for the choice. The one exception is a
+region the form chose itself on a fresh create (`formPlacedRegionId`): on each plan's first room answer it moves to
+another latency of that region, then Global, then US, then any region with room (#2266). Any pick in the region
+select ends that, and a later refetch never moves it, so the price the user saw does not change under them.
 
 Central manager refuses a cluster update that leaves every region the cluster runs in while adding another, so moving a
 cluster takes two saves. It matches a catalog region by name, whatever its latency tier, and a custom region by id

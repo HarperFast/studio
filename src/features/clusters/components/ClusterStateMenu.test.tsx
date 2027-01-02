@@ -39,22 +39,27 @@ vi.mock('@/features/clusters/components/ClusterContainerOpModals', () => ({
 vi.mock('@/features/clusters/components/SafeModeConfirmDialog', () => ({ SafeModeConfirmDialog: () => null }));
 vi.mock('@/components/ConfirmDeletionModal', () => ({
 	ConfirmDeletionModal: (
-		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted }: {
+		{ isModalOpen, deletionConfirmed, requireTypedName, nameOfThingBeingDeleted, confirmBlockedBy }: {
 			isModalOpen: boolean;
 			deletionConfirmed: () => void;
 			requireTypedName?: boolean;
 			nameOfThingBeingDeleted?: string;
+			confirmBlockedBy?: string;
 		},
 	) =>
 		isModalOpen
 			? (
-				<button
-					type="button"
-					data-typed-name={requireTypedName ? nameOfThingBeingDeleted : undefined}
-					onClick={deletionConfirmed}
-				>
-					Confirm terminate
-				</button>
+				<>
+					{confirmBlockedBy && <p>Blocked: {confirmBlockedBy}</p>}
+					<button
+						type="button"
+						data-typed-name={requireTypedName ? nameOfThingBeingDeleted : undefined}
+						disabled={!!confirmBlockedBy}
+						onClick={deletionConfirmed}
+					>
+						Confirm terminate
+					</button>
+				</>
 			)
 			: null,
 }));
@@ -126,6 +131,16 @@ describe('ClusterStateMenu', () => {
 		);
 	});
 
+	it('runs nothing from a disabled container op, even on a dispatched click', () => {
+		state.user = member('operators', { update: true, delete: true });
+		render(<ClusterStateMenu cluster={cluster()} />);
+		openMenu();
+		for (const name of CONTAINER_OPS) { fireEvent.click(screen.getByRole('menuitem', { name })); }
+
+		expect(state.run).not.toHaveBeenCalled();
+		expect(screen.queryByText('Restart dialog')).toBeNull();
+	});
+
 	it('enables the ops that fit the cluster status for an org admin', () => {
 		state.user = member('admin', { update: true, delete: true });
 		render(<ClusterStateMenu cluster={cluster()} />);
@@ -168,6 +183,47 @@ describe('ClusterStateMenu', () => {
 				}),
 			)
 		);
+	});
+
+	it.each([
+		['PROVISIONING', 'Available once provisioning finishes.'],
+		['UPDATING', 'Available once the update finishes.'],
+		['STARTING', 'Available once the cluster has started.'],
+		['STOPPING', 'Available once the cluster has stopped.'],
+		['RESTARTING', 'Available once the restart finishes.'],
+	])('disables Terminate while the cluster is %s, which central manager refuses, and says when it returns', (
+		status,
+		reason,
+	) => {
+		state.user = member('admin', { update: true, delete: true });
+		render(<ClusterStateMenu cluster={cluster({ status })} />);
+		openMenu();
+
+		expect(isDisabled('Terminate')).toBe(true);
+		expect(screen.getByText(reason)).toBeTruthy();
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+		expect(screen.queryByRole('button', { name: 'Confirm terminate', hidden: true })).toBeNull();
+	});
+
+	it('holds an already-open Terminate dialog once the cluster moves into a status central manager refuses', () => {
+		state.user = member('admin', { update: true, delete: true });
+		const { rerender } = render(<ClusterStateMenu cluster={cluster()} />);
+		openMenu();
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Terminate' }));
+		rerender(<ClusterStateMenu cluster={cluster({ status: 'UPDATING' })} />);
+
+		const confirm = screen.getByRole('button', { name: 'Confirm terminate' }) as HTMLButtonElement;
+		expect(confirm.disabled).toBe(true);
+		expect(screen.getByText('Blocked: Available once the update finishes.')).toBeTruthy();
+	});
+
+	it('gives no status reason to someone who cannot terminate the cluster anyway', () => {
+		state.user = member('developers', { update: true, delete: false });
+		render(<ClusterStateMenu cluster={cluster({ status: 'UPDATING' })} />);
+		openMenu();
+
+		expect(isDisabled('Terminate')).toBe(true);
+		expect(screen.queryByText('Available once the update finishes.')).toBeNull();
 	});
 
 	it('renders nothing for a member who can only view the cluster', () => {

@@ -45,6 +45,7 @@ type RegionFormInputsProps = {
 	/** Regions this row may pick; falls back to the plan's own list. */
 	allowedRegionIds?: string[];
 	planFittingRegionIds?: ReadonlySet<string>;
+	onPicked?: () => void;
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;
 	selectedPlan: SchemaPlan | undefined;
@@ -115,6 +116,7 @@ export function RegionFormInputs({
 	regionNameToLatencyToRegion,
 	allowedRegionIds: allowedRegionIdsProp,
 	planFittingRegionIds,
+	onPicked,
 	premiumOnlyRegions,
 	usageScale,
 	selectedPlan,
@@ -196,10 +198,11 @@ export function RegionFormInputs({
 	);
 
 	const setEntry = useCallback((regionId: string, quantity: number | undefined) => {
+		onPicked?.();
 		form.setValue(`regionPlans.${index}.regionId`, regionId, { shouldDirty: true });
 		form.setValue(`regionPlans.${index}.quantity`, quantity, { shouldDirty: true });
 		void form.trigger();
-	}, [form, index]);
+	}, [form, index, onPicked]);
 
 	const onRegionValueChange = useCallback((value: string) => {
 		if (isOrganizationRegionId(value)) {

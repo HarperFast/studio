@@ -32,6 +32,7 @@ import {
 	useStagedDeploymentsAvailable,
 	useSupportsDeploymentSSE,
 } from '@/features/instance/applications/hooks/useSupportsDeploymentSSE';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { BranchedDatabases } from '@/integrations/api/instance/applications/branchedDatabases';
 import { useDeployComponentMutation } from '@/integrations/api/instance/applications/deployComponent';
 import { DeployComponentResult } from '@/integrations/api/instance/applications/deployComponentStream';
@@ -143,6 +144,7 @@ export function RedeployApplicationModal() {
 			refetchType: 'active',
 		});
 		void invalidateApplicationConfiguration(queryClient, instanceParams.entityId);
+		void invalidateComponentSchemas(queryClient);
 	}, [queryClient, instanceParams.entityId]);
 
 	const redeployWithProgress = useCallback(

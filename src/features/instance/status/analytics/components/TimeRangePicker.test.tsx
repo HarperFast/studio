@@ -20,6 +20,8 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="1h"
 					onPresetChange={onPresetChange}
+					bucketMs={60_000}
+					onBucketChange={vi.fn()}
 					refreshMs={60_000}
 					onRefreshChange={vi.fn()}
 					onManualRefresh={vi.fn()}
@@ -44,26 +46,59 @@ describe('TimeRangePicker', () => {
 		}
 	});
 
-	it('shows the render resolution under the selected range on the trigger', () => {
-		// #1588 recalibrated 24h to a 10-minute bucket; the trigger should say so
-		// even while collapsed, so the resolution is visible before opening.
+	it('shows the range and the resolution on their own collapsed triggers', () => {
+		// The resolution is visible before opening either dropdown (#1590).
 		render(
 			<AnalyticsTestWrapper>
 				<TimeRangePicker
 					presetId="24h"
 					onPresetChange={vi.fn()}
+					bucketMs={10 * 60_000}
+					onBucketChange={vi.fn()}
 					refreshMs={60_000}
 					onRefreshChange={vi.fn()}
 					onManualRefresh={vi.fn()}
 				/>
 			</AnalyticsTestWrapper>,
 		);
-		// Scope to the collapsed trigger (first combobox), not the whole document:
-		// a document-wide getByText would also match the option in the dropdown
-		// portal, so it wouldn't prove the *trigger* shows the resolution.
-		const trigger = screen.getAllByRole('combobox')[0];
-		expect(within(trigger).getByText('Last 24 hours')).toBeTruthy();
-		expect(within(trigger).getByText('by 10 minutes')).toBeTruthy();
+		// Scope to each collapsed trigger, not the whole document: a document-wide
+		// getByText would also match an option in the dropdown portal.
+		const range = screen.getByRole('combobox', { name: 'Time range' });
+		expect(within(range).getByText('Last 24 hours')).toBeTruthy();
+		const resolution = screen.getByRole('combobox', { name: 'Resolution' });
+		expect(within(resolution).getByText('10 minutes')).toBeTruthy();
+		expect(within(resolution).getByText('per point')).toBeTruthy();
+	});
+
+	it("offers the range's resolutions with the points each draws, and reports a pick", () => {
+		const onBucketChange = vi.fn();
+		render(
+			<AnalyticsTestWrapper>
+				<TimeRangePicker
+					presetId="7d"
+					onPresetChange={vi.fn()}
+					bucketMs={60 * 60_000}
+					onBucketChange={onBucketChange}
+					refreshMs={60_000}
+					onRefreshChange={vi.fn()}
+					onManualRefresh={vi.fn()}
+				/>
+			</AnalyticsTestWrapper>,
+		);
+		const resolution = screen.getByRole('combobox', { name: 'Resolution' });
+		fireEvent.pointerDown(resolution, { button: 0 });
+		fireEvent.click(resolution);
+		const options = screen.getAllByRole('option');
+		expect(options.map((o) => o.textContent)).toEqual([
+			'15 minutes672 points',
+			'30 minutes336 points',
+			'1 hour168 points',
+			'2 hours84 points',
+			'4 hours42 points',
+			'6 hours28 points',
+		]);
+		fireEvent.click(options[0]);
+		expect(onBucketChange).toHaveBeenCalledWith(15 * 60_000);
 	});
 
 	it('groups the auto-refresh interval together with the refresh action', () => {
@@ -75,6 +110,8 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="1h"
 					onPresetChange={vi.fn()}
+					bucketMs={60_000}
+					onBucketChange={vi.fn()}
 					refreshMs={60_000}
 					onRefreshChange={vi.fn()}
 					onManualRefresh={vi.fn()}
@@ -84,8 +121,9 @@ describe('TimeRangePicker', () => {
 		const group = screen.getByRole('group', { name: /auto-refresh/i });
 		expect(within(group).getByLabelText(/Auto-refresh interval/i)).toBeTruthy();
 		expect(within(group).getByLabelText(/Refresh now/i)).toBeTruthy();
-		// …and the range picker stays outside it.
+		// …and the range and resolution pickers stay outside it.
 		expect(within(group).getAllByRole('combobox')).toHaveLength(1);
+		expect(screen.getAllByRole('combobox')).toHaveLength(3);
 		// The interval trigger carries a "reload" sub-label, mirroring the range
 		// picker's second line, so the collapsed value reads as a reload cadence.
 		expect(within(group).getByText('reload')).toBeTruthy();
@@ -99,6 +137,8 @@ describe('TimeRangePicker', () => {
 				<TimeRangePicker
 					presetId="1h"
 					onPresetChange={vi.fn()}
+					bucketMs={60_000}
+					onBucketChange={vi.fn()}
 					refreshMs={60_000}
 					onRefreshChange={vi.fn()}
 					onManualRefresh={onManualRefresh}
@@ -123,6 +163,8 @@ describe('TimeRangePicker', () => {
 				<PickerWithFetching
 					presetId="1h"
 					onPresetChange={vi.fn()}
+					bucketMs={60_000}
+					onBucketChange={vi.fn()}
 					refreshMs={60_000}
 					onRefreshChange={vi.fn()}
 					onManualRefresh={vi.fn()}

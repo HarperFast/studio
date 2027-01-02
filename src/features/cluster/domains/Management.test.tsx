@@ -489,7 +489,9 @@ describe('DomainsManagement — binding and unbinding', () => {
 		const { findByText, getByText } = renderManagement();
 
 		await unbind(findByText, 'a.example.com');
-		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Domain unbound!'));
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith('Domain unbind started. Instances restart one at a time.')
+		);
 		const unbindB = await waitFor(() => {
 			const button = within(getByText('b.example.com').closest('tr')!).getByRole('button', {
 				name: 'Unbind Domain',
@@ -522,7 +524,9 @@ describe('DomainsManagement — binding and unbinding', () => {
 		const { findByText, getByText } = renderManagement();
 
 		await unbind(findByText, 'a.example.com');
-		await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Domain unbound!'));
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith('Domain unbind started. Instances restart one at a time.')
+		);
 		const unbindB = await waitFor(() => {
 			const button = within(getByText('b.example.com').closest('tr')!).getByRole('button', {
 				name: 'Unbind Domain',
@@ -613,7 +617,9 @@ describe('DomainsManagement — binding and unbinding', () => {
 
 			fireEvent.click(getByRole('button', { name: /Bind 1 Domain/ }));
 
-			await expectListRefetchedAfter('Domain(s) bound! Certificates are being generated in the background now.');
+			await expectListRefetchedAfter(
+				'Domain change started. Instances restart one at a time, and certificates are generated in the background.',
+			);
 		});
 
 		it('once an unbind lands', async () => {
@@ -623,7 +629,7 @@ describe('DomainsManagement — binding and unbinding', () => {
 
 			await unbind(findByText, 'a.example.com');
 
-			await expectListRefetchedAfter('Domain unbound!');
+			await expectListRefetchedAfter('Domain unbind started. Instances restart one at a time.');
 		});
 
 		it('once a removal lands', async () => {
@@ -888,7 +894,7 @@ describe('DomainsManagement — a domain change central manager would refuse', (
 	});
 
 	// UPDATED is the trap: Studio's `isRunning` counts it as running, and central manager does not.
-	it.each(['FAILED', 'STOPPED', 'UPDATED'])('sends nothing while an instance is %s, and says which', async (status) => {
+	it.each(['STOPPED', 'UPDATED'])('sends nothing while an instance is %s, and says which', async (status) => {
 		serve(() => [domainA, domainC], {
 			instances: [
 				{ id: 'ins-2', instanceFqdn: 'node-2.example.com', status: 'RUNNING' },

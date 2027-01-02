@@ -33,3 +33,12 @@ export function proxiedOperationsPath(id: string): string | undefined {
 export function isProxiedOperationsPath(pathname: string): boolean {
 	return /\/(hdbinstance|cluster)/i.test(pathname);
 }
+
+/** A missing or relative `baseURL` resolves against the page: production Local Studio is served by its instance. */
+export function sendsThroughProxy(client: { defaults: { baseURL?: string } }): boolean {
+	try {
+		return isProxiedOperationsPath(new URL(client.defaults.baseURL ?? '', globalThis.location?.href).pathname);
+	} catch {
+		return true;
+	}
+}

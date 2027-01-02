@@ -7,6 +7,7 @@ import { UNREADABLE_WRITE_MESSAGE } from '@/integrations/api/instance/database/i
 import {
 	CONFIRMED_BY_READ_BACK,
 	READ_BACK_TIMEOUT_MS,
+	type ReadBack,
 	settleByReadBack,
 } from '@/integrations/api/instance/database/readBackWrite';
 import { UnconfirmedWriteError, WriteNotAppliedError } from '@/integrations/api/unansweredWrite';
@@ -20,7 +21,7 @@ const { mutate, insertState, isSyntheticAttribute, client, preloadRecordCodec, s
 	.hoisted(() => ({
 		insertState: { isPending: false },
 		mutate: vi.fn((
-			_params: { records: Record<string, unknown>[]; encoding: string; readBack?: () => Promise<unknown> },
+			_params: { records: Record<string, unknown>[]; encoding: string; readBack?: ReadBack },
 		) => new Promise<unknown>(() => {})),
 		searchById: vi.fn(),
 		searchByBigIntKey: vi.fn(),
@@ -331,7 +332,7 @@ describe('AddTableRowModal', () => {
 			searchById.mockResolvedValueOnce({ data: [{ id: 'a', name: 'Rex', __createdtime__: 1 }] });
 			const { readBack } = submit('{"id":"a","name":"Rex"}');
 
-			await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+			await expect(readBack?.read()).resolves.toEqual({ kind: 'applied' });
 			expect(searchById).toHaveBeenCalledWith(
 				client,
 				{ databaseName: 'dev', tableName: 'dog', ids: ['a'], encoding: 'cbor' },
@@ -343,7 +344,7 @@ describe('AddTableRowModal', () => {
 			searchById.mockResolvedValueOnce({ data: [{ id: 'a', name: 'Rex', balance: 500, __createdtime__: 1 }] });
 			const { readBack } = submit('{"id":"a","name":"Rex"}');
 
-			await expect(readBack?.()).resolves.toEqual({ kind: 'inconclusive' });
+			await expect(readBack?.read()).resolves.toEqual({ kind: 'inconclusive' });
 		});
 
 		it('reads a BigInt key back with an exact search, since search_by_id refuses one', async () => {
@@ -354,7 +355,7 @@ describe('AddTableRowModal', () => {
 			};
 			const { readBack } = submit('{"id": 9007199254740993n}', { instanceTable: bigIntKeyed });
 
-			await expect(readBack?.()).resolves.toEqual({ kind: 'applied' });
+			await expect(readBack?.read()).resolves.toEqual({ kind: 'applied' });
 			expect(searchByBigIntKey).toHaveBeenCalledWith(
 				client,
 				{ databaseName: 'dev', tableName: 'dog', primaryKey: 'id', key: 9007199254740993n },
@@ -397,7 +398,7 @@ describe('AddTableRowModal', () => {
 			const refreshTable = vi.fn();
 			const unreadable = await settleByReadBack(
 				() => Promise.reject(new UnconfirmedWriteError("Harper's answer couldn't be read")),
-				() => Promise.reject(new Error('Network Error')),
+				{ read: () => Promise.reject(new Error('Network Error')), connectionGeneration: () => 1 },
 				{ title: '', message: '' },
 			).catch((caught: unknown) => caught);
 			vi.mocked(toast.loading).mockReturnValueOnce('first').mockReturnValueOnce('second');
@@ -548,7 +549,7 @@ describe('AddTableRowModal', () => {
 			edit('[{"id": "b", "notes": "hello"}]');
 			save();
 
-			expect(mutate.mock.calls[0][0].readBack).toBeTypeOf('function');
+			expect(mutate.mock.calls[0][0].readBack).toBeDefined();
 			expect(mutate.mock.calls[1][0].readBack).toBeUndefined();
 		});
 

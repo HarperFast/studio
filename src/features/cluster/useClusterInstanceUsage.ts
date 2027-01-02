@@ -10,6 +10,7 @@ import {
 	USAGE_WINDOW_MS,
 	UsageMetric,
 } from '@/integrations/api/instance/status/getClusterInstanceUsage';
+import { mayAnswer, memberRuns } from '@/lib/everyMemberRuns';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo } from 'react';
 
@@ -36,24 +37,11 @@ export interface InstanceUsage {
 
 export const USAGE_WINDOW_MINUTES = USAGE_WINDOW_MS / 60_000;
 
-function mayAnswer(instance: Instance) {
-	if (instance.status === 'REMOVED') {
-		return false;
-	}
-	return !(instance.status === 'TERMINATED' && instance.terminationConfirmedAt);
-}
-
-/** `reportedVersion` is null while an upgrade replaces Harper; an absent one is unknown. Both fail closed. */
-function runningVersionSupported(instance: Instance): boolean {
-	return supportsClusterInstanceUsage(instance.version)
-		&& supportsClusterInstanceUsage(instance.reportedVersion ?? undefined);
-}
-
 const tooOld = (version: string | null | undefined) => version != null && !supportsClusterInstanceUsage(version);
 
 /** Why the version gate is closed, the cause a user can act on first; undefined when every member passes it. */
 function versionGateReason(answering: readonly Instance[]): string | undefined {
-	if (answering.every(runningVersionSupported)) {
+	if (answering.every((instance) => memberRuns(instance, supportsClusterInstanceUsage))) {
 		return undefined;
 	}
 	if (answering.some((instance) => tooOld(instance.version) || tooOld(instance.reportedVersion))) {

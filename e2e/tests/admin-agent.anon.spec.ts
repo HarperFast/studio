@@ -106,13 +106,24 @@ const settings = [
 	},
 	{ name: 'AGENT_SLACK_ENABLED', description: 'Post findings to Slack.', value: false, superUserOnly: false },
 	{
-		name: 'AGENT_SLACK_CHANNEL',
-		description: 'The channel the webhook posts to, so a reader knows where the digest lands.',
-		value: '',
+		name: 'AGENT_SLACK_CONFIDENCE_FLOOR',
+		description: 'The lowest confidence a finding needs to post at once; the rest wait for the daily digest.',
+		value: 'high',
 		superUserOnly: false,
 	},
 	{ name: 'GRAFANA_LOKI_URL', description: 'Loki base URL.', value: 'https://loki.example', superUserOnly: true },
 ];
+
+const agentMute = {
+	clusterId: 'clu-7f3a9c2e',
+	clusterName: 'checkout-prod',
+	organizationId: 'org-1',
+	organizationName: 'Example Retail',
+	muted: true,
+	mutedBy: 'staff@example.com',
+	mutedAt: '2026-12-16T14:05:00.000Z',
+	reason: 'Known disk pressure while the customer migrates; ticket open with them.',
+};
 
 async function mockCentralManager(page: Page, state: { active: unknown[]; past: unknown[] }) {
 	await rememberAppSignIn(page);
@@ -136,6 +147,7 @@ async function mockCentralManager(page: Page, state: { active: unknown[]; past: 
 		},
 	);
 	await page.route('**/Admin/Investigation/arn-done', (route) => route.fulfill({ json: pastDetail }));
+	await page.route('**/Admin/ClusterAgentMute/', (route) => route.fulfill({ json: [agentMute] }));
 	await page.routeWebSocket('**/*', (socket) => socket.close());
 }
 
@@ -182,7 +194,7 @@ for (const width of [1440, 390]) {
 		await page.goto('/#/admin/agent');
 		await page.getByRole('tab', { name: 'Settings' }).click();
 		const form = page.getByRole('form', { name: 'Agent settings' });
-		await expect(form.getByText('AGENT_SLACK_CHANNEL')).toBeVisible();
+		await expect(form.getByText('AGENT_SLACK_CONFIDENCE_FLOOR')).toBeVisible();
 		await page.screenshot({ path: testInfo.outputPath(`agent-settings-${width}.png`), fullPage: true });
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		const formBox = (await form.boundingBox())!;
@@ -190,6 +202,21 @@ for (const width of [1440, 390]) {
 			const box = (await input.boundingBox())!;
 			expect(box.x + box.width).toBeLessThanOrEqual(formBox.x + formBox.width + 1);
 		}
+	});
+}
+
+for (const width of [1440, 390]) {
+	test(`the agent's muted clusters fit the page at ${width}px`, async ({ page }, testInfo) => {
+		await mockCentralManager(page, { active: [], past: [] });
+		await page.setViewportSize({ width, height: 1000 });
+		await page.goto('/#/admin/agent');
+		await page.getByRole('tab', { name: 'Muted clusters' }).click();
+		const muted = page.getByRole('region', { name: 'Muted clusters' });
+		await expect(muted.getByText('checkout-prod')).toBeVisible();
+		await expect(muted.getByText(agentMute.reason)).toBeVisible();
+		await expect(muted.getByRole('button', { name: 'Unmute the agent on checkout-prod' })).toBeVisible();
+		await page.screenshot({ path: testInfo.outputPath(`agent-muted-${width}.png`), fullPage: true });
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	});
 }
 

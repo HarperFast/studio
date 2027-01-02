@@ -7,7 +7,7 @@ import { KpiSparkline } from './KpiSparkline';
 import type { KpiTileDef } from './kpiTiles';
 import { useKpiTileData } from './useKpiTileData';
 
-/** One stat tile: label, latest-bucket value, delta vs the previous window,
+/** One stat tile: label, newest reading, delta vs the previous window,
  *  current-window sparkline. Data absent → em-dash value, no delta, empty
  *  sparkline; loading → skeleton. */
 export function KpiTile({ def }: { def: KpiTileDef }) {

@@ -1,3 +1,4 @@
+import { fakeHarperClient } from '@/test/fakeHarperClient';
 import type { AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -52,6 +53,13 @@ describe('searchNearestRecords', () => {
 		const { post, instanceClient } = client(hits);
 		await expect(searchNearestRecords({ ...BASE, instanceClient })).resolves.toEqual(hits);
 		expect(post).toHaveBeenCalledWith('/', buildNearestRecordsRequest(BASE), { skipGatewayRetry: true });
+	});
+
+	it('reads CBOR on a direct connection, so a key past 2^53 comes back exact', async () => {
+		const hits = [{ $distance: 0, id: 2n ** 53n + 1n }];
+		const { client: instanceClient, requests } = fakeHarperClient(() => ({ body: hits }));
+		await expect(searchNearestRecords({ ...BASE, instanceClient })).resolves.toEqual(hits);
+		expect(requests).toEqual([{ cbor: true, body: buildNearestRecordsRequest(BASE) }]);
 	});
 
 	it('fails on the trailing { error } Harper streams once its 200 has begun', async () => {

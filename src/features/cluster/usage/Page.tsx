@@ -1,5 +1,10 @@
 import { ClusterContentWithSubNavMenu } from '@/features/cluster/components/ClusterContentWithSubNavMenu';
-import { ClusterCycleCost, cycleCostSummary, RegionCycleCost } from '@/features/cluster/components/CycleCost';
+import {
+	ClusterCycleCost,
+	cycleCostSummary,
+	RegionCycleCost,
+	topUpSummary,
+} from '@/features/cluster/components/CycleCost';
 import { METERED_ORDER, toMeter, UsageMeter } from '@/features/cluster/components/UsageMeter';
 import { useClusterInfo } from '@/features/cluster/queries/getClusterInfoQuery';
 import { CollapsibleCard, HeaderText } from '@/features/cluster/usage/CollapsibleCard';
@@ -95,11 +100,8 @@ function RegionSection(
 		grant: ClusterGrant | null | undefined;
 	},
 ) {
-	const cause = region.overageCause;
-	const meters = METERED_ORDER.map((key) => ({
-		...toMeter(key, region.metrics[key]),
-		note: cause?.metric === key && cause.ranOutAt ? `ran out ${formatCycleDate(cause.ranOutAt)}` : undefined,
-	}));
+	const meters = METERED_ORDER.map((key) => toMeter(key, region.metrics[key]));
+	const extraBlocks = topUpSummary(region, 'this cycle');
 	const cycle = region.expiresAt ? cycleEnd(region.expiresAt, grant) : null;
 	const meta = [
 		region.planName ? `${region.planName} plan` : null,
@@ -127,6 +129,11 @@ function RegionSection(
 					{region.status === 'lapsed' && (
 						<span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
 							No active license
+						</span>
+					)}
+					{extraBlocks && (
+						<span className="rounded-full bg-yellow/10 px-2 py-0.5 text-[11px] text-amber-800 dark:text-yellow">
+							{extraBlocks}
 						</span>
 					)}
 				</HeaderText>

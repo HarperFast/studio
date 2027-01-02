@@ -3,6 +3,7 @@ import { authStore } from '@/features/auth/store/authStore';
 import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { setComponentFile } from '@/integrations/api/instance/applications/setComponentFile';
+import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { OUTCOME_UNKNOWN_TITLE, UNANSWERED_WRITE_MESSAGE } from '@/integrations/api/unansweredWrite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook } from '@testing-library/react';
@@ -29,6 +30,11 @@ vi.mock(
 	'sonner',
 	() => ({ toast: { loading: vi.fn(() => 'rename-toast'), error: vi.fn(), success: vi.fn(), warning: vi.fn() } }),
 );
+
+const replicationTimedOut = {
+	message: 'Successfully deleted: app/old.js',
+	replicated: [{ node: 'node-2', reason: 'timed out', status: 'failed' as const }],
+};
 
 const dropSent = {
 	method: 'post',
@@ -76,6 +82,22 @@ describe('useRenameFiles', () => {
 		expect(toast.error).toHaveBeenCalledWith(
 			'Rename Failed',
 			expect.objectContaining({ id: 'rename-toast', description: 'Unable to locate project' }),
+		);
+	});
+
+	it('names the peer a rename failed to reach, not an unexpected error', async () => {
+		vi.mocked(dropComponent).mockImplementation(() =>
+			Promise.resolve(rejectReplicationFailures({ data: replicationTimedOut })) as never
+		);
+
+		await expect(rename()).resolves.toBe(false);
+
+		expect(toast.error).toHaveBeenCalledWith(
+			'Rename Failed',
+			expect.objectContaining({
+				id: 'rename-toast',
+				description: 'Failed to replicate to the peer node:\nnode-2: timed out',
+			}),
 		);
 	});
 

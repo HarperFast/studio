@@ -449,6 +449,57 @@ describe('buildDerived', () => {
 	});
 });
 
+describe('buildDerived with the newest raw rows (Harper that averages buckets)', () => {
+	const H = 3_600_000;
+	const range = { startTime: 100 * H, endTime: 103 * H };
+	const row = (table: string, id: number, size: number): TableSizeRecord => ({
+		metric: 'table-size',
+		database: 'd',
+		table,
+		id,
+		size,
+		node: 'n1',
+	});
+	// Hourly bucket averages: a table growing 10 kB → 30 kB, and a static one.
+	const bucketed = [0, 1, 2].flatMap((k) => [
+		row('grow', range.startTime + k * H, (k + 1) * 10_000),
+		row('still', range.startTime + k * H, 50_000),
+	]);
+	// The newest stretch holds raw rows for the growing table only.
+	const newest = [row('grow', range.endTime - 120_000, 34_000), row('grow', range.endTime - 60_000, 35_000)];
+
+	it('takes each table size from its newest raw row, keeping the newest bucket for a table with none', () => {
+		const d = buildDerived(bucketed, range, H, newest);
+		const [n1] = d.snapshot.byNode;
+		expect(n1.stacks['d.grow']).toBe(35_000);
+		expect(n1.stacks['d.still']).toBe(50_000);
+		expect(n1.total).toBe(85_000);
+	});
+
+	it('leaves the trend, ranking and default selection on the bucketed rows', () => {
+		const withNewest = buildDerived(bucketed, range, H, newest);
+		const without = buildDerived(bucketed, range, H);
+		expect(without.snapshot.byNode[0].stacks['d.grow']).toBe(30_000);
+		expect(withNewest.trend('d.grow')).toEqual(without.trend('d.grow'));
+		expect(withNewest.snapshot.tableSet).toEqual(without.snapshot.tableSet);
+		expect(withNewest.defaultSelection('bytes')).toBe(without.defaultSelection('bytes'));
+	});
+
+	it('ignores a table the window rows do not have, so totals match the stacks', () => {
+		// Created inside the newest stretch: no bucket, no rank, no stack.
+		const d = buildDerived(bucketed, range, H, [...newest, row('fresh', range.endTime - 60_000, 7_000)]);
+		const [n1] = d.snapshot.byNode;
+		expect(n1.stacks['d.fresh']).toBeUndefined();
+		expect(n1.total).toBe(85_000);
+	});
+
+	it('reads the buckets alone when the newest stretch is empty, and signs the newest rows', () => {
+		const empty = buildDerived(bucketed, range, H, []);
+		expect(empty.snapshot.byNode[0].stacks['d.grow']).toBe(30_000);
+		expect(buildDerived(bucketed, range, H, newest).signature).not.toBe(empty.signature);
+	});
+});
+
 describe('buildDerived memo stability', () => {
 	const range = { startTime: 1_700_000_000_000, endTime: 1_700_000_300_000 };
 

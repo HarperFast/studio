@@ -225,3 +225,27 @@ describe('GrantFormModal — switchover', () => {
 		expect(description).not.toContain('no valid card');
 	});
 });
+
+describe('GrantFormModal — offer a different plan', () => {
+	const offerButton = () => screen.queryByRole('button', { name: 'New comp on other plans' });
+
+	it.each([
+		['a comp', grant({ source: 'comped' })],
+		['a trial', grant({ source: 'trial', endsAt: new Date(Date.now() + 86_400_000).toISOString() })],
+	])('is offered on %s bound to a cluster, with the reason typed so far', async (_what, g) => {
+		const onOfferPlan = vi.fn();
+		await mount(g, { onOfferPlan });
+		await typeReason('open source maintainer');
+		fireEvent.click(offerButton()!);
+		expect(onOfferPlan).toHaveBeenCalledWith(expect.objectContaining({ id: 'cgr-a' }), 'open source maintainer');
+	});
+
+	it.each([
+		['a contracted grant', grant()],
+		['a paid grant', grant({ source: 'purchased' })],
+		['an unbound voucher', grant({ source: 'comped', clusterId: null })],
+	])('is not offered on %s', async (_what, g) => {
+		await mount(g, { onOfferPlan: vi.fn() });
+		expect(offerButton()).toBeNull();
+	});
+});

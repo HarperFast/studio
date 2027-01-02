@@ -135,7 +135,7 @@ describe('PastCycles', () => {
 
 		expect(screen.getAllByText('Reads')).toHaveLength(2);
 		expect(screen.queryByText('Storage')).toBeNull();
-		expect(screen.getByText(/ran out Jul 25/)).toBeTruthy();
+		expect(screen.getByText(/^1 extra block in this cycle$/)).toBeTruthy();
 
 		const charges = screen.getAllByText('Charges')[0].closest('dl') as HTMLElement;
 		expect(within(charges).getByText('$130.00')).toBeTruthy();
@@ -215,11 +215,11 @@ describe('PastCycles', () => {
 		expect(screen.getByRole('button', { name: 'Show older cycles' })).toBeTruthy();
 	});
 
-	it('shows a dash for a ran-out date that will not parse', () => {
-		history([cycle({}, [{ ...WITH_OVERAGE, overageCause: { metric: 'reads', ranOutAt: 'never' } }])]);
+	it('names the latest cause beside the count, with a dash for a date that will not parse', () => {
+		history([cycle({}, [{ ...WITH_OVERAGE, latestOverageCause: { metric: 'reads', ranOutAt: 'never' } }])]);
 		render(<PastCycles clusterId="clu-1" />);
 		fireEvent.click(card(/Aug 12, 2026/));
-		expect(screen.getByText(/ran out —/)).toBeTruthy();
+		expect(screen.getByText(/^1 extra block in this cycle · latest: Reads ran out —$/)).toBeTruthy();
 	});
 
 	it('charts the charges once there are two cycles to compare', () => {

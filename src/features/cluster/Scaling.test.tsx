@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Stub the TanStack Router hooks so we can drive search state in tests
@@ -45,6 +45,19 @@ vi.mock('@/features/clusters/components/ClusterCardAction', () => ({
 }));
 
 let clusterStatus = 'UPDATING';
+let clusterWorkflowId: string | null = null;
+let lastWorkflow: Record<string, unknown> | null = null;
+let workflowReadFails = false;
+vi.mock('./queries/clusterWorkflow', () => ({
+	latestClusterWorkflowQueryOptions: (clusterId: string, heldBy: string | null | undefined) => ({
+		queryKey: ['cluster-workflow', clusterId, heldBy ?? '', lastWorkflow?.id, lastWorkflow?.status],
+		queryFn: async () => {
+			if (workflowReadFails) { throw new Error('500'); }
+			return lastWorkflow;
+		},
+		retry: false,
+	}),
+}));
 // The grant matters: a trial->paid conversion reaches RUNNING before the server applies the plan, so
 // completion is RUNNING *plus* a grant that is no longer `conversion-pending`. Mocking the cluster
 // without one made every assertion here collapse to `status === 'RUNNING'`.
@@ -56,11 +69,12 @@ let clusterInstances: Record<string, unknown>[] = [];
 let clusterPlans: Record<string, unknown>[] = [];
 vi.mock('./queries/getClusterInfoQuery', () => ({
 	getClusterInfoQueryOptions: (clusterId: string) => ({
-		queryKey: [clusterId, clusterStatus, clusterGrant?.expiryPolicy, conversionState],
+		queryKey: [clusterId, clusterStatus, clusterGrant?.expiryPolicy, conversionState, clusterWorkflowId],
 		queryFn: async () => ({
 			id: clusterId,
 			organizationId: 'org-1',
 			status: clusterStatus,
+			workflowId: clusterWorkflowId,
 			grant: clusterGrant,
 			conversionState,
 			plans: clusterPlans,
@@ -87,6 +101,9 @@ function mount() {
 beforeEach(() => {
 	currentSearch = {};
 	clusterStatus = 'UPDATING';
+	clusterWorkflowId = null;
+	lastWorkflow = null;
+	workflowReadFails = false;
 	clusterGrant = null;
 	conversionState = null;
 	clusterInstances = [];
@@ -213,6 +230,133 @@ describe('Scaling after a failed update', () => {
 		expect(screen.getByRole('link', { name: 'View Instances' }).getAttribute('href')).toBe('/org-1/clu-1/instances');
 		expect(screen.queryByRole('link', { name: /Edit/ })).toBeNull();
 		expect(screen.getByText(/can't take another update/)).toBeTruthy();
+	});
+});
+
+describe('Scaling an update central manager runs in the background', () => {
+	const settled = [{ id: 'ins-1', status: 'RUNNING' }, { id: 'ins-2', status: 'RUNNING' }];
+	const scale = (status: string, extra: Record<string, unknown> = {}) => ({
+		id: 'wf-1',
+		type: 'SCALE_CLUSTER',
+		status,
+		failedInstanceIds: [],
+		...extra,
+	});
+
+	it('is not done while the update still holds the cluster, even with every instance running', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		clusterWorkflowId = 'wf-1';
+		lastWorkflow = scale('RUNNING');
+		mount();
+		await waitFor(() => screen.getByText('Here we go!'));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('says an undone update left the cluster as it was and charged nothing, with a way back to the editor', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		lastWorkflow = scale('UNDONE', { message: 'Instance ins-3 did not come back in time after the update.' });
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update didn't complete"));
+		expect(screen.queryByText('All done!')).toBeNull();
+		expect(screen.getByText(/Instance ins-3 did not come back.*on the plans it had, and nothing was charged/))
+			.toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Edit Cluster' }).getAttribute('href')).toBe('/org-1/clu-1/edit');
+	});
+
+	it('reports completion when the update it was opened for succeeded', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		lastWorkflow = scale('SUCCEEDED');
+		mount();
+		await waitFor(() => screen.getByText('All done!'));
+	});
+
+	it('reports neither success nor an earlier update’s failure when the read names another update', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-2' };
+		lastWorkflow = scale('UNDONE');
+		mount();
+		await waitFor(() => screen.getByText("We couldn't check how your update ended"));
+		expect(screen.queryByText("Your cluster's update didn't complete")).toBeNull();
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('does not call it done when the outcome of the update it was opened for can’t be read', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		workflowReadFails = true;
+		mount();
+		await waitFor(() => screen.getByText("We couldn't check how your update ended"));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('is not done while the update it was opened for still runs, before the cluster shows the hold', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		currentSearch = { workflow: 'wf-1' };
+		lastWorkflow = scale('RUNNING');
+		mount();
+		await waitFor(() => screen.getByText('Here we go!'));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('does not call it done when the last outcome can’t be read, whatever opened the page', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		workflowReadFails = true;
+		mount();
+		await waitFor(() => screen.getByText("We couldn't check how your update ended"));
+	});
+
+	it.each(['SCALE_CLUSTER', 'UPDATE_HARPER_VERSION'])('says our team stopped an abandoned %s job', async (type) => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		lastWorkflow = { ...scale('ABANDONED'), type };
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update was stopped"));
+		expect(screen.queryByText('All done!')).toBeNull();
+	});
+
+	it('shows the failed cluster’s own screen, not its last update’s outcome', async () => {
+		clusterStatus = 'FAILED';
+		clusterInstances = settled;
+		lastWorkflow = scale('UNDONE');
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update didn't finish"));
+		// The outcome read lands after the first paint, and must not replace the screen.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(screen.queryByText("Your cluster's update didn't complete")).toBeNull();
+		expect(screen.getByText("Your cluster's update didn't finish")).toBeTruthy();
+	});
+
+	it('says an upgrade that was undone didn’t finish, and points at Version', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		lastWorkflow = { ...scale('UNDONE'), type: 'UPDATE_HARPER_VERSION' };
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's upgrade didn't finish"));
+		expect(screen.getByRole('link', { name: 'Open Version' }).getAttribute('href')).toBe('/org-1/clu-1/edit/version');
+	});
+
+	it('says a paused update needs our team, not that it is still going', async () => {
+		clusterWorkflowId = 'wf-1';
+		lastWorkflow = scale('PAUSED', { pause: { reason: 'failed' } });
+		mount();
+		await waitFor(() => screen.getByText("Your cluster's update has stopped"));
+		expect(screen.queryByText('Here we go!')).toBeNull();
+	});
+
+	it('keeps the old completion rule on a central manager that reports no workflow', async () => {
+		clusterStatus = 'RUNNING';
+		clusterInstances = settled;
+		mount();
+		await waitFor(() => screen.getByText('All done!'));
 	});
 });
 

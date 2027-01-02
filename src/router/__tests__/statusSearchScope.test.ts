@@ -28,13 +28,19 @@ describe('status route search-param scoping', () => {
 		const router = makeRouter(`${STATUS_PATH}?tab=traffic&range=6h`);
 		const leaf = router.matchRoutes(router.state.location).at(-1)!;
 		expect(leaf.routeId).toContain('/status');
-		expect(leaf.search).toEqual({ tab: 'traffic', range: '6h', refresh: 60_000, jobsRefresh: 0 });
+		expect(leaf.search).toEqual({
+			tab: 'traffic',
+			range: '6h',
+			bucket: 0,
+			refresh: 60_000,
+			jobsRefresh: 0,
+		});
 	});
 
 	it('normalizes invalid deep-link values to defaults instead of erroring', () => {
 		const router = makeRouter(`${STATUS_PATH}?tab=garbage&range=999y&refresh=17`);
 		const leaf = router.matchRoutes(router.state.location).at(-1)!;
-		expect(leaf.search).toEqual({ tab: 'health', range: '1h', refresh: 60_000, jobsRefresh: 0 });
+		expect(leaf.search).toEqual({ tab: 'health', range: '1h', bucket: 0, refresh: 60_000, jobsRefresh: 0 });
 	});
 
 	it('strips default values from status URLs', () => {
@@ -58,7 +64,7 @@ describe('status route search-param scoping', () => {
 	it("opens a Jobs link with Jobs' auto-refresh off and the charts' at 60s", () => {
 		const router = makeRouter(`${STATUS_PATH}?tab=jobs`);
 		const leaf = router.matchRoutes(router.state.location).at(-1)!;
-		expect(leaf.search).toEqual({ tab: 'jobs', range: '1h', refresh: 60_000, jobsRefresh: 0 });
+		expect(leaf.search).toEqual({ tab: 'jobs', range: '1h', bucket: 0, refresh: 60_000, jobsRefresh: 0 });
 	});
 
 	it("keeps a chosen Jobs interval in the URL, including one equal to the charts' default", () => {
@@ -71,6 +77,24 @@ describe('status route search-param scoping', () => {
 
 		const linked = makeRouter(`${STATUS_PATH}?tab=jobs&jobsRefresh=60000`);
 		expect(linked.matchRoutes(linked.state.location).at(-1)!.search).toMatchObject({ jobsRefresh: 60_000 });
+	});
+
+	it("keeps a deep-linked resolution only when the range offers it, and strips the range's default", () => {
+		const at = (query: string) => {
+			const router = makeRouter(`${STATUS_PATH}?${query}`);
+			return router.matchRoutes(router.state.location).at(-1)!.search;
+		};
+		expect(at('range=7d&bucket=900000')).toMatchObject({ range: '7d', bucket: 900_000 });
+		// 1 minute is not offered for 7 days, and 1 hour is the 7-day default.
+		expect(at('range=7d&bucket=60000')).toMatchObject({ range: '7d', bucket: 0 });
+		expect(at('range=7d&bucket=3600000')).toMatchObject({ range: '7d', bucket: 0 });
+
+		const router = makeRouter(STATUS_PATH);
+		const loc = router.buildLocation({
+			to: STATUS_PATH,
+			search: { tab: 'health', range: '7d', bucket: 900_000, refresh: 60_000, jobsRefresh: 0 },
+		});
+		expect(loc.searchStr).toBe('?range=7d&bucket=900000');
 	});
 
 	it('does not carry status params onto sibling routes', () => {

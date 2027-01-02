@@ -39,6 +39,8 @@ vi.mock('@/integrations/api/instance/applications/setComponentFile', () => ({ se
 vi.mock('@/integrations/api/instance/applications/getComponents', () => ({ getComponents: state.getComponents }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
+import { dropComponent } from '@/integrations/api/instance/applications/dropComponent';
+import { rejectReplicationFailures } from '@/integrations/api/replication';
 import { setWatchedValue } from '@/lib/events/watcher';
 import { toast } from 'sonner';
 import { RenameFileModal } from './RenameFileModal';
@@ -144,6 +146,42 @@ describe('RenameFileModal', () => {
 
 		expect(await screen.findByText(message)).toBeTruthy();
 		expect(renameButton().disabled).toBe(true);
+	});
+
+	it('names the peer it failed to reach when the original folder is left behind', async () => {
+		state.openedEntry = {
+			name: 'lib',
+			path: 'my-app/lib',
+			project: 'my-app',
+			entries: [{ name: 'a.js', path: 'my-app/lib/a.js', project: 'my-app' }],
+		};
+		state.getComponents.mockResolvedValue({
+			name: 'components',
+			entries: [{ name: 'my-app', entries: [{ name: 'lib', entries: [{ name: 'a.js' }] }] }],
+		});
+		state.renameFiles.mockResolvedValue(true);
+		vi.mocked(dropComponent).mockImplementation(() =>
+			Promise.resolve(rejectReplicationFailures({
+				data: {
+					message: 'Successfully deleted: lib',
+					replicated: [{ node: 'node-2', reason: 'timed out', status: 'failed' }],
+				},
+			})) as never
+		);
+		renderWithQueryClient(<RenameFileModal />);
+
+		await typeName('src');
+		await waitFor(() => expect(renameButton().disabled).toBe(false));
+		await act(async () => {
+			fireEvent.click(renameButton());
+		});
+
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith('Rename Failed', {
+				description: 'Failed to replicate to the peer node:\nnode-2: timed out',
+			})
+		);
+		expect(dropComponent).toHaveBeenCalledWith(expect.objectContaining({ project: 'my-app', file: 'lib' }));
 	});
 
 	describe('a protected .env file', () => {

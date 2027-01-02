@@ -519,12 +519,44 @@ describe('UsagePage — what the overage is and what caused it', () => {
 		expect(listed[2]).toMatch(/^Jul \d{1,2} · extra capacity, not used\$0\.00$/);
 	});
 
-	it('flags the meter that ran out', () => {
+	it('names the meter behind each block of extra capacity, when the server knows it', () => {
+		const known = explained({
+			topUps: [
+				{
+					createdAt: '2026-07-10T12:00:00.000Z',
+					usedShare: 1,
+					chargeUsd: 85,
+					cause: { metric: 'writes', ranOutAt: '2026-07-10T12:00:00.000Z' },
+				},
+				{ createdAt: '2026-07-20T12:00:00.000Z', usedShare: 0.5, chargeUsd: 42.5, cause: null },
+			],
+		});
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [known] }), isLoading: false });
+		render(<UsagePage />);
+		const listed = lines();
+		expect(listed[0]).toMatch(/^Jul \d{1,2} · extra capacity after Writes ran out, fully used\$85\.00$/);
+		expect(listed[1]).toMatch(/^Jul \d{1,2} · extra capacity, 50% used\$42\.50$/);
+	});
+
+	it('sums up the extra blocks and the latest cause in the region header, not on a meter', () => {
+		const latest = explained({ latestOverageCause: { metric: 'writes', ranOutAt: '2026-07-25T12:00:00.000Z' } });
+		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [latest] }), isLoading: false });
+		render(<UsagePage />);
+		expect(screen.getByText(/^3 extra blocks this cycle · latest: Writes ran out Jul \d{1,2}$/)).toBeTruthy();
+		expect(screen.queryByText(/^ran out /)).toBeNull();
+	});
+
+	it('gives the count alone when the latest cause is unknown, or the server predates it', () => {
+		mockUseClusterUsage.mockReturnValue({
+			data: usage({ regions: [explained({ topUpCount: 1, latestOverageCause: null })] }),
+			isLoading: false,
+		});
+		const { unmount } = render(<UsagePage />);
+		expect(screen.getByText('1 extra block this cycle')).toBeTruthy();
+		unmount();
 		mockUseClusterUsage.mockReturnValue({ data: usage({ regions: [explained()] }), isLoading: false });
 		render(<UsagePage />);
-		const flag = screen.getByText(/^ran out Jul \d{1,2}$/);
-		expect(flag.parentElement?.textContent).toMatch(/^Reads/);
-		expect(screen.getAllByText(/^ran out /)).toHaveLength(1);
+		expect(screen.getByText('3 extra blocks this cycle')).toBeTruthy();
 	});
 
 	it('still explains the overage when the meter is not known', () => {

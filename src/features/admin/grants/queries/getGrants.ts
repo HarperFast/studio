@@ -13,6 +13,8 @@ export interface GrantReportingFilters {
 	status?: string;
 	/** `ends-at` (default) reads as history; `next-due` is the pipeline question. */
 	order?: GrantOrder;
+	/** Free text, matched by the server against every grant the other filters select. */
+	search?: string;
 }
 
 export interface GrantReportingResult {
@@ -33,6 +35,12 @@ export interface GrantReportingResult {
 	limit: number;
 	/** Echoed back, so a control can reflect what the server actually applied. */
 	order?: GrantOrder;
+	/**
+	 * The text the server searched for, lowercased, or null when it was asked for none. Absent from a
+	 * central-manager that predates server-side search and ignored the parameter, which is how the
+	 * page knows it still has to filter the returned rows itself.
+	 */
+	search?: string | null;
 }
 
 /**
@@ -41,13 +49,15 @@ export interface GrantReportingResult {
  *
  * The billing view lists grants rather than clusters on purpose: the grant is the billing object,
  * and an unbound voucher has no cluster to list under at all. Source/status narrow server-side so
- * the page stops fetching the world at fleet scale; free text stays client-side.
+ * the page stops fetching the world at fleet scale, and free text is matched there too, before the
+ * row limit.
  */
 export async function getGrants(filters: GrantReportingFilters): Promise<GrantReportingResult> {
 	const params: Record<string, string> = {};
 	if (filters.source) { params.source = filters.source; }
 	if (filters.status) { params.status = filters.status; }
 	if (filters.order) { params.order = filters.order; }
+	if (filters.search) { params.search = filters.search; }
 	const { data } = await apiClient.get(GRANT_REPORTING_PATH, { params });
 	return data as unknown as GrantReportingResult;
 }
@@ -56,7 +66,13 @@ export const grantsQueryKey = ['fabric-admin', 'grants'];
 
 export function getGrantsQueryOptions(filters: GrantReportingFilters = {}) {
 	return queryOptions({
-		queryKey: [...grantsQueryKey, filters.source ?? '', filters.status ?? '', filters.order ?? ''],
+		queryKey: [
+			...grantsQueryKey,
+			filters.source ?? '',
+			filters.status ?? '',
+			filters.order ?? '',
+			filters.search ?? '',
+		],
 		queryFn: () => getGrants(filters),
 		retry: false,
 	});

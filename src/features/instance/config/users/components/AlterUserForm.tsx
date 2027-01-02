@@ -40,10 +40,12 @@ export type ActiveToggle = 'hidden' | 'editable' | 'only-active-super-user';
 export function AlterUserForm({
 	data,
 	activeToggle,
+	onlyActiveSuperUser,
 	onUserUpdated,
 }: {
 	data: LocalUser;
 	activeToggle: ActiveToggle;
+	onlyActiveSuperUser: boolean;
 	onUserUpdated: () => void;
 }) {
 	const instanceParams = useInstanceClientIdParams();
@@ -77,7 +79,11 @@ export function AlterUserForm({
 	// Assigning a role whose operations value Harper cannot expand takes authentication down for
 	// every user, so the form refuses rather than only warning.
 	const selectedRoleId = alterForm.watch('role');
-	const assignmentBlocked = useRoleBlocksAssignment(roles?.find((role) => role.id === selectedRoleId));
+	const selectedRole = roles?.find((role) => role.id === selectedRoleId);
+	const assignmentBlocked = useRoleBlocksAssignment(selectedRole);
+	// Same truthiness as Harper's own check (`isActiveSuperUser` in harper `security/superUserGuard.ts`).
+	const demotesOnlyActiveSuperUser = onlyActiveSuperUser && selectedRole !== undefined
+		&& !selectedRole.permission?.super_user;
 
 	const onSubmitClick = useCallback((formData: z.infer<typeof AlterUserFormSchema>) => {
 		const alterBody: AlterUserRequestBody = {
@@ -170,6 +176,11 @@ export function AlterUserForm({
 										</FormControl>
 									)}
 									<RoleOperationsSummary role={roles?.find((role) => role.id === field.value)} />
+									{demotesOnlyActiveSuperUser && (
+										<p className="text-xs text-destructive">
+											This is the only active super user, so it can't be given a role without super_user.
+										</p>
+									)}
 									<FormMessage />
 								</FormItem>
 							)}
@@ -248,7 +259,7 @@ export function AlterUserForm({
 					<div className="flex justify-between w-full">
 						<Button
 							variant="submit"
-							disabled={isUpdateUserPending || assignmentBlocked}
+							disabled={isUpdateUserPending || assignmentBlocked || demotesOnlyActiveSuperUser}
 						>
 							<Save /> Save Changes
 						</Button>

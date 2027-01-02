@@ -62,9 +62,8 @@ export function MemoryRenderer(
 			perNode,
 			snapToPeriod: true,
 			downsampleToWindow: true,
-			expanded: !!fillParent,
 		});
-	}, [selectedField, records, timeRange, nodes, perNode, fillParent]);
+	}, [selectedField, records, timeRange, nodes, perNode]);
 
 	const { data: filteredData, isActive, handleLegendClick } = useNodeFilteredSeries(data, nodes);
 

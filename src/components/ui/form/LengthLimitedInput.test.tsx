@@ -13,11 +13,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { LengthLimitedInput } from './LengthLimitedInput';
 
-function NameForm({ type = 'text', name = '', maxLength = 10, focus = false }: {
+function NameForm({ type = 'text', name = '', maxLength = 10, focus = false, note }: {
 	type?: 'text' | 'email';
 	name?: string;
 	maxLength?: number;
 	focus?: boolean;
+	note?: string;
 }) {
 	const form = useForm({ defaultValues: { name } });
 	const { setFocus } = form;
@@ -34,7 +35,13 @@ function NameForm({ type = 'text', name = '', maxLength = 10, focus = false }: {
 				render={({ field }) => (
 					<FormItem>
 						<FormLabel>Name</FormLabel>
-						<LengthLimitedInput type={type} maxLength={maxLength} {...field} />
+						<LengthLimitedInput
+							type={type}
+							maxLength={maxLength}
+							aria-describedby={note ? 'name-note' : undefined}
+							{...field}
+						/>
+						{note && <p id="name-note">{note}</p>}
 						<FormMessage />
 					</FormItem>
 				)}
@@ -156,6 +163,19 @@ describe('LengthLimitedInput', () => {
 		render(<NameForm name={'a'.repeat(12)} />);
 
 		expect(description()).toBe('Maximum 10 characters; this has 12.');
+	});
+
+	it("keeps the caller's own description beside the hint rather than replacing it", () => {
+		render(<NameForm note="Pick a name you can tell apart." />);
+		type('a'.repeat(10));
+
+		expect(description()).toBe('Maximum 10 characters reached. Pick a name you can tell apart.');
+	});
+
+	it("keeps the caller's own description when the schema sets no maximum", () => {
+		render(<NameForm maxLength={z.string().maxLength!} note="Pick a name you can tell apart." />);
+
+		expect(description()).toBe('Pick a name you can tell apart.');
 	});
 
 	it('leaves the field alone when its schema sets no maximum, where zod reports the limit as null', () => {

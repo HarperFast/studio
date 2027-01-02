@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const { alterUser, auth, instanceParams, probe, roles } = vi.hoisted(() => ({
 	alterUser: vi.fn(),
 	auth: { value: { user: null as LocalUser | null } },
-	instanceParams: { instanceClient: {}, entityType: 'cluster' },
+	instanceParams: { instanceClient: {}, entityId: 'cluster-1', entityType: 'cluster' },
 	probe: { fetch: async (): Promise<{ version: string }> => ({ version: '5.4.1' }) },
 	roles: { value: [] as LocalRole[] },
 }));
@@ -21,7 +21,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 }));
 vi.mock('@/hooks/useAuth', async (importOriginal) => ({
 	...(await importOriginal<typeof import('@/hooks/useAuth')>()),
-	useInstanceAuth: () => auth.value,
+	useInstanceAuth: (entityId?: string) => entityId === instanceParams.entityId ? auth.value : { user: null },
 }));
 vi.mock('@/config/useInstanceClient', () => ({
 	useInstanceClientIdParams: () => instanceParams,
@@ -48,6 +48,7 @@ vi.mock('@/features/instance/config/roles/operations/useOperationsAllowlistSuppo
 	useOperationsAllowlistSupported: () => undefined,
 }));
 
+import { authStore } from '@/features/auth/store/authStore';
 import { EditUserModal } from './EditUserModal';
 
 beforeAll(() => {
@@ -91,7 +92,10 @@ beforeEach(() => {
 	client = new QueryClient();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	authStore.flagForFabricConnect(instanceParams.entityId, false);
+});
 
 async function versionSettled() {
 	await waitFor(() => expect(['success', 'error']).toContain(client.getQueryState(['registration_info'])?.status));
@@ -103,7 +107,6 @@ function renderModal(target: LocalUser, users: LocalUser[] = [viewer, target]) {
 			<EditUserModal
 				isModalOpen
 				closeModal={() => {}}
-				clusterId="cluster-1"
 				data={data}
 				users={list}
 				onUserDeleted={() => {}}
@@ -232,6 +235,13 @@ describe('EditUserModal active toggle', () => {
 		expect(activeSwitch()).toBeNull();
 	});
 
+	it('offers the switch on an account with your username when you connected through Fabric', () => {
+		authStore.flagForFabricConnect(instanceParams.entityId, true);
+		renderModal(viewer, [viewer, user('backup', true, superRole)]);
+
+		expect(activeSwitch()).not.toBeNull();
+	});
+
 	it('locks the switch on for the only active super user', async () => {
 		const delegate = user('delegate', true, delegateRole());
 		const admin = user('admin', true, superRole);
@@ -289,6 +299,73 @@ describe('EditUserModal active toggle', () => {
 		renderModal(admin, [viewer, admin]);
 
 		expect(activeSwitch()?.disabled).toBe(false);
+	});
+});
+
+describe('EditUserModal role', () => {
+	const otherSuperRole = role('other-super', { super_user: true });
+
+	beforeEach(() => {
+		roles.value = [superRole, plainRole, otherSuperRole];
+	});
+
+	async function pickRole(id: string) {
+		const trigger = await screen.findByRole('combobox');
+		await act(async () => {
+			fireEvent.click(trigger);
+		});
+		await act(async () => {
+			fireEvent.click(screen.getByRole('option', { name: new RegExp(`^${id}`) }));
+		});
+	}
+
+	function saveButton() {
+		return screen.getByRole('button', { name: /Save Changes/ }) as HTMLButtonElement;
+	}
+
+	it('refuses a role without super_user for the only active super user, and says why', async () => {
+		const delegate = user('delegate', true, delegateRole());
+		const admin = user('admin', true, superRole);
+		auth.value = { user: delegate };
+		renderModal(admin, [delegate, admin, user('dormant', false, superRole)]);
+
+		await pickRole('plain');
+
+		expect(screen.getByText(/only active super user, so it can't be given a role without super_user/)).toBeTruthy();
+		expect(saveButton().disabled).toBe(true);
+		await act(async () => {
+			fireEvent.click(saveButton());
+		});
+		expect(alterUser).not.toHaveBeenCalled();
+	});
+
+	it('refuses it on your own account too, where the Active switch is hidden', async () => {
+		renderModal(viewer, [viewer, alice]);
+
+		await pickRole('plain');
+
+		expect(activeSwitch()).toBeNull();
+		expect(screen.getByText(/only active super user/)).toBeTruthy();
+		expect(saveButton().disabled).toBe(true);
+	});
+
+	it('lets the only active super user move to another super_user role', async () => {
+		renderModal(viewer, [viewer, alice]);
+
+		await pickRole('other-super');
+
+		expect(screen.queryByText(/only active super user/)).toBeNull();
+		expect(await save()).toMatchObject({ username: 'viewer', role: 'other-super' });
+	});
+
+	it('lets a super user take a role without super_user while another active one remains', async () => {
+		const admin = user('admin', true, superRole);
+		renderModal(admin, [viewer, admin]);
+
+		await pickRole('plain');
+
+		expect(screen.queryByText(/only active super user/)).toBeNull();
+		expect(await save()).toMatchObject({ username: 'admin', role: 'plain' });
 	});
 });
 

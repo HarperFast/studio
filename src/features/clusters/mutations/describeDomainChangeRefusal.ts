@@ -7,9 +7,9 @@ export interface DomainChangeRefusal {
 	needsSupport: boolean;
 }
 
-// Central manager's `assertClusterMutable` refuses every `PUT /Cluster/{id}` while an instance is
-// FAILED or in `TRANSITIONING_INSTANCE_STATES` (src/lib/sharedHelpers.js, src/constants/
-// sharedConstants.js). Hand-kept and never wider than that list: a status missing here still reaches
+// Central manager's `assertClusterMutable` refuses a domain `PUT /Cluster/{id}` while an instance is in
+// `TRANSITIONING_INSTANCE_STATES` (src/lib/sharedHelpers.js, src/constants/sharedConstants.js). A FAILED
+// instance is let through: sending the list again is how one a domain change failed on is repaired. Hand-kept and never wider than that list: a status missing here still reaches
 // central manager, whose own refusal is then shown. Not `isRunning`, which passes UPDATED.
 const settlingInstanceStatuses = new Set([
 	'PROVISIONING',
@@ -38,12 +38,6 @@ export function describeClusterNotChangeable(cluster: Cluster): DomainChangeRefu
 	}
 	for (const instance of cluster.instances ?? []) {
 		const name = instance.instanceFqdn || instance.id;
-		if (instance.status === 'FAILED') {
-			return {
-				message: `Instance ${name} has failed, and this cluster's domains can't change until it is recovered.`,
-				needsSupport: true,
-			};
-		}
 		if (instance.status && settlingInstanceStatuses.has(instance.status)) {
 			return {
 				message:

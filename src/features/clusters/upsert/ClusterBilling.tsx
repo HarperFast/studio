@@ -53,7 +53,7 @@ export function ClusterBilling({
 
 	return (
 		<div className="space-y-6">
-			<div className={priceSummary ? 'grid gap-6 lg:grid-cols-2' : ''}>
+			<div className={priceSummary ? 'grid items-start gap-6 lg:grid-cols-2' : ''}>
 				<Card className="min-w-0 border border-border py-5 shadow-sm ring-0 sm:py-6">
 					<CardHeader>
 						<h2 className="flex items-center gap-2 text-base font-semibold">

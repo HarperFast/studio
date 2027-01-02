@@ -7,6 +7,7 @@ import {
 	type ReplicatedResponseFailure,
 	type ReplicatedResponseSuccess,
 	replicationFailed,
+	ReplicationFailedError,
 	reportedReplicationNodes,
 } from '@/integrations/api/replication';
 import { describe, expect, it } from 'vitest';
@@ -96,7 +97,7 @@ describe('rejectReplicationFailures', () => {
 			message: 'partial',
 			replicated: [success('a'), failure('b', 'network error')],
 		});
-		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
+		expect(await rejectionMessage(resp)).toBe(
 			'Failed to replicate to 1 of 2 peer nodes:\n'
 				+ 'b: network error',
 		);
@@ -107,7 +108,7 @@ describe('rejectReplicationFailures', () => {
 			message: 'partial',
 			replicated: [null, failure('b', 'timeout')] as never,
 		});
-		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
+		expect(await rejectionMessage(resp)).toBe(
 			'Failed to replicate to 1 of 2 peer nodes:\n'
 				+ 'b: timeout',
 		);
@@ -118,7 +119,7 @@ describe('rejectReplicationFailures', () => {
 			message: 'partial',
 			replicated: [success('a'), failure('b', 'timeout'), failure('c', 'disk full')],
 		});
-		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
+		expect(await rejectionMessage(resp)).toBe(
 			'Failed to replicate to 2 of 3 peer nodes:\n'
 				+ 'b: timeout\n'
 				+ 'c: disk full',
@@ -130,7 +131,7 @@ describe('rejectReplicationFailures', () => {
 			message: 'failed',
 			replicated: [failure('solo', 'kernel panic')],
 		});
-		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
+		expect(await rejectionMessage(resp)).toBe(
 			'Failed to replicate to the peer node:\n'
 				+ 'solo: kernel panic',
 		);
@@ -141,7 +142,7 @@ describe('rejectReplicationFailures', () => {
 			message: 'failed',
 			replicated: [failure('n1', 'OOM'), failure('n2', 'quota exceeded'), failure('n3', 'permission denied')],
 		});
-		await expect(Promise.resolve(rejectReplicationFailures(resp))).rejects.toBe(
+		expect(await rejectionMessage(resp)).toBe(
 			'Failed to replicate to all 3 peer nodes:\n'
 				+ 'n1: OOM\n'
 				+ 'n2: quota exceeded\n'
@@ -229,4 +230,13 @@ function success(node: string, requestId = 1, message: boolean | string = true):
 
 function failure(node: string, reason: string): ReplicatedResponseFailure {
 	return { node, reason, status: 'failed' };
+}
+
+async function rejectionMessage(response: { data: ReplicatedResponse }): Promise<string> {
+	const rejection = await Promise.resolve(rejectReplicationFailures(response)).then(
+		() => expect.unreachable('the response should have been rejected'),
+		(error: unknown) => error,
+	);
+	expect(rejection).toBeInstanceOf(ReplicationFailedError);
+	return (rejection as ReplicationFailedError).message;
 }

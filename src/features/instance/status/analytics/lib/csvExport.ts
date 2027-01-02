@@ -10,7 +10,7 @@
 // records the panel already fetched.
 
 import { filenameTimestamp, slugifyForFilename, triggerBlobDownload } from '@/lib/download';
-import { targetBucketMs } from '../context/timePresets';
+import { renderBucketMs } from '../context/timePresets';
 import { preprocessConnectionRecords } from '../pipeline/connection';
 import { derivedRegistry } from '../pipeline/derived/index';
 import { downsampleDerivedSeriesData } from '../pipeline/downsample';
@@ -183,16 +183,14 @@ export function computeMetricCsvData(
 
 	const derived = derivedRegistry[metric];
 	if (derived) {
-		// Folded to the same lattice MetricRenderer draws for a panel, so a
-		// download matches the chart it was taken from rather than being 60x
-		// longer at 30 d. Deliberately panel resolution even when the export is
-		// triggered from the expand dialog — an exported file should be a stable
-		// artifact of (metric, window), not of transient dialog state.
+		// Folded to the same lattice MetricRenderer draws, the window's
+		// resolution, so a download matches the chart it was taken from rather
+		// than being 60x longer at 30 d.
 		return {
 			kind: 'series',
 			data: downsampleDerivedSeriesData(
 				derived.recompute(records, timeRange, nodes, viewMode),
-				targetBucketMs(timeRange.endTime - timeRange.startTime),
+				renderBucketMs(timeRange),
 				derived.downsampleAggregator,
 			),
 		};

@@ -478,6 +478,20 @@ describe('ApplicationPreviews', () => {
 			expect(toast.success).toHaveBeenCalledWith('Dropped shop-pr-3');
 		});
 
+		it("marks Browse's schemas stale for the instance and its cluster after a drop from the instance's page", async () => {
+			cluster.operations.drop_component = () => ({ message: 'Successfully dropped: shop-pr-3' });
+			route.clusterId = 'its-cluster';
+			renderPanel({ policy: ENABLED });
+			lastQueryClient.setQueryData(['clu-1', 'component-schemas'], []);
+			lastQueryClient.setQueryData(['its-cluster', 'component-schemas'], []);
+			await deleteIt();
+			await screen.findByText('Dropped shop-pr-3');
+			await waitFor(() => {
+				expect(lastQueryClient.getQueryState(['clu-1', 'component-schemas'])?.isInvalidated).toBe(true);
+				expect(lastQueryClient.getQueryState(['its-cluster', 'component-schemas'])?.isInvalidated).toBe(true);
+			});
+		});
+
 		it('does not replicate in Local Studio, which has no peers', async () => {
 			cluster.operations.drop_component = () => ({ message: 'Successfully dropped: shop-pr-3' });
 			route.clusterId = undefined;

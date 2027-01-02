@@ -51,8 +51,10 @@ features. Code outside `src/features` isn't checked, and some of it does use fea
 
 The rule is a local JS plugin (`tools/oxlint-plugins/feature-boundaries.js`). It covers relative
 paths, `import type`, re-exports, `import()` and `vi.mock`, so mocking another feature's internal
-counts too. It also checks any string that starts with `@/features/`, which catches a mock path kept
-in a map for a `vi.doMock` loop. A relative path held in a variable isn't checked.
+counts too. A `vi.mock`-family call in a feature must name its module with a string literal
+(`vi.mock(import('…'))` works too), since a path held in a variable or built at runtime can't be
+checked: write one `vi.doMock` per module rather than a loop over a map of paths. It also checks
+any other string that starts with `@/features/`, such as a path handed to a helper.
 
 When `pnpm lint` reports a new reach-in, choose one:
 
@@ -318,7 +320,7 @@ Any `.html` under `web/` is a document — frame guards, short max-age — and e
 hashed asset served `immutable`. The extra `stat` (on top of `send`'s own) is the deliberate price
 of owning the fallback.
 
-`verify-static.mjs` next to the template pins all of it — 14 checks against a real build behind
+`verify-static.mjs` next to the template pins all of it — 15 checks against a real build behind
 Harper's own not-found handler, including the post-boot asset. Run it after touching this file or
 the template's `@fastify/static` range; its header carries the install line, which pins fastify
 to the major Harper embeds rather than whatever `latest` is.

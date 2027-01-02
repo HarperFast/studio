@@ -27,7 +27,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { SaveIcon, TriangleAlertIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { ControllerRenderProps, useForm, useWatch } from 'react-hook-form';
+import { ControllerRenderProps, useForm, useFormContext, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { isHandlerModule, readModuleExports } from './handlerExports';
 import {
@@ -207,6 +207,17 @@ function PickOrType({
 	);
 }
 
+// An edited job opens with any errors showing, rather than a disabled Save and no reason. This sits inside the form,
+// so it validates after the dialog's fields register: JobDialog's own effect runs before the dialog content mounts,
+// and react-hook-form (7.93+) drops a validation's errors for any field that registers while it runs.
+function ShowErrorsOnOpen({ job }: { job: unknown }) {
+	const { trigger } = useFormContext();
+	useEffect(() => {
+		void trigger();
+	}, [trigger, job]);
+	return null;
+}
+
 export function JobDialog({
 	open,
 	target,
@@ -228,12 +239,6 @@ export function JobDialog({
 	const resolver = useMemo(() => zodResolver(jobFormSchema(config, job, app.files)), [app.files, config, job]);
 	const form = useForm<JobFormValues>({ resolver, mode: 'onTouched', defaultValues: initialValues(job, app.files) });
 	const { isDirty, isValid } = form.formState;
-	// An edited job opens with any errors showing, rather than a disabled Save and no reason.
-	useEffect(() => {
-		if (job) {
-			void form.trigger();
-		}
-	}, [form, job]);
 	const kind = useWatch({ control: form.control, name: 'kind' });
 	const file = useWatch({ control: form.control, name: 'file' });
 	const exportName = useWatch({ control: form.control, name: 'exportName' });
@@ -478,6 +483,8 @@ export function JobDialog({
 								<AlertDescription>{describeError(saveError).message}</AlertDescription>
 							</Alert>
 						)}
+
+						{job && <ShowErrorsOnOpen job={job} />}
 
 						<DialogFooter>
 							<Button type="button" variant="ghostOutline" onClick={onClose} disabled={isSaving}>Cancel</Button>

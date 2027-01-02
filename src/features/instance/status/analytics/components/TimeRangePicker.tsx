@@ -6,22 +6,26 @@ import { useAnalyticsContext } from '../context/AnalyticsContext';
 import { formatBucketLabel, getPreset, REFRESH_OPTIONS, TIME_PRESETS, type TimePresetId } from '../context/timePresets';
 import { formatRelativeUpdate, useAnalyticsFreshness } from '../hooks/useAnalyticsFreshness';
 
-/** Range label as two stacked lines: the window on top, the resolution it
- *  renders at ("by 10 minutes") beneath. Shared by the dropdown options and
- *  the collapsed trigger so both read the same. */
-function RangeLabel({ presetId }: { presetId: TimePresetId }) {
-	const preset = getPreset(presetId);
+function TwoLineLabel({ value, caption }: { value: string; caption: string }) {
 	return (
 		<span className="flex flex-col items-start leading-tight">
-			<span>{preset.label}</span>
-			<span className="text-[11px] font-normal text-muted-foreground">by {formatBucketLabel(preset.bucketMs)}</span>
+			<span>{value}</span>
+			<span className="text-[11px] font-normal text-muted-foreground">{caption}</span>
 		</span>
 	);
+}
+
+function pointCount(durationMs: number, bucketMs: number): string {
+	const points = Math.round(durationMs / bucketMs);
+	return `${points.toLocaleString()} point${points === 1 ? '' : 's'}`;
 }
 
 interface Props {
 	presetId: TimePresetId;
 	onPresetChange: (id: TimePresetId) => void;
+	/** The bucket the charts are drawn at, one of the range's `resolutions`. */
+	bucketMs: number;
+	onBucketChange: (ms: number) => void;
 	refreshMs: number;
 	onRefreshChange: (ms: number) => void;
 	onManualRefresh: () => void;
@@ -30,6 +34,8 @@ interface Props {
 export function TimeRangePicker({
 	presetId,
 	onPresetChange,
+	bucketMs,
+	onBucketChange,
 	refreshMs,
 	onRefreshChange,
 	onManualRefresh,
@@ -37,6 +43,7 @@ export function TimeRangePicker({
 	const { instanceParams } = useAnalyticsContext();
 	const { isFetching, lastFetchedAt, now } = useAnalyticsFreshness(instanceParams.entityId);
 	const updatedLabel = formatRelativeUpdate(lastFetchedAt, now);
+	const preset = getPreset(presetId);
 
 	return (
 		// gap-3 between groups, 0 inside the refresh group — the spacing is what
@@ -57,19 +64,29 @@ export function TimeRangePicker({
 			)}
 			<Select value={presetId} onValueChange={(v) => onPresetChange(v as TimePresetId)}>
 				{
-					/* RangeLabel rendered straight into the trigger — the collapsed
-				    value is driven by `presetId` here, not by Radix reflecting the
-				    selected item, so the two-line stack is guaranteed regardless of
-				    how a given Radix version treats <SelectValue> children. h-auto
-				    keeps both lines from being clipped by the default h-9. */
+					/* Labels rendered straight into the triggers, not reflected by
+				    Radix from the selected item, so the two-line stack holds in any
+				    Radix version. h-auto stops the default h-9 clipping the second line. */
 				}
-				<SelectTrigger className="h-auto min-h-9 w-[180px] py-1">
-					<RangeLabel presetId={presetId} />
+				<SelectTrigger aria-label="Time range" title="Time range" className="h-auto min-h-9 w-[140px] py-1">
+					<TwoLineLabel value={preset.label} caption="range" />
 				</SelectTrigger>
 				<SelectContent>
-					{TIME_PRESETS.map((p) => (
-						<SelectItem key={p.id} value={p.id}>
-							<RangeLabel presetId={p.id} />
+					{TIME_PRESETS.map((p) => <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>)}
+				</SelectContent>
+			</Select>
+			{
+				/* A finer resolution is a bigger, slower response from Harper
+			    5.5+, which folds its rows to it, hence the point counts. */
+			}
+			<Select value={String(bucketMs)} onValueChange={(v) => onBucketChange(Number(v))}>
+				<SelectTrigger aria-label="Resolution" title="Resolution" className="h-auto min-h-9 w-[128px] py-1">
+					<TwoLineLabel value={formatBucketLabel(bucketMs)} caption="per point" />
+				</SelectTrigger>
+				<SelectContent>
+					{preset.resolutions.map((ms) => (
+						<SelectItem key={ms} value={String(ms)}>
+							<TwoLineLabel value={formatBucketLabel(ms)} caption={pointCount(preset.durationMs, ms)} />
 						</SelectItem>
 					))}
 				</SelectContent>

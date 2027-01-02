@@ -1,12 +1,11 @@
-export interface LastPageProof {
-	pageIndex: number;
-	/** The last count the proof held under, or undefined while none has loaded. */
-	totalRecords: number | undefined;
-}
-
 interface TableCount {
 	totalRecords: number | undefined;
 	isEstimated: boolean;
+}
+
+/** Its count is the last one the proof held under. */
+export interface LastPageProof extends TableCount {
+	pageIndex: number;
 }
 
 /**
@@ -16,14 +15,14 @@ interface TableCount {
  * harper's resources/Table.ts).
  */
 export function lastPageProofHolds(proof: LastPageProof, count: TableCount, pageSize: number): boolean {
-	if (count.totalRecords === proof.totalRecords) {
+	if (count.totalRecords === proof.totalRecords && count.isEstimated === proof.isEstimated) {
 		return true;
 	}
 	if (count.totalRecords === undefined || count.isEstimated) {
 		return false;
 	}
 	const recordsThroughPage = (proof.pageIndex + 1) * pageSize;
-	if (proof.totalRecords === undefined) {
+	if (proof.totalRecords === undefined || proof.isEstimated) {
 		return count.totalRecords === recordsThroughPage;
 	}
 	return count.totalRecords < proof.totalRecords && count.totalRecords <= recordsThroughPage;

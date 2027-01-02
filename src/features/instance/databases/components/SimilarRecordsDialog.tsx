@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { reportSearchFailure, SearchFailureAlert } from '@/features/instance/databases/components/SearchFailureAlert';
+import { formatCellValue } from '@/features/instance/databases/functions/formatCellValue';
 import {
 	formatNumber,
 	previewAttributes,
@@ -18,6 +19,7 @@ import {
 	NearestRecordsParams,
 	searchNearestRecords,
 } from '@/integrations/api/instance/database/searchNearestRecords';
+import { keyIdentity } from '@/lib/keyIdentity';
 import { useMutation } from '@tanstack/react-query';
 import { SearchIcon } from 'lucide-react';
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -95,7 +97,7 @@ export function SimilarRecordsDialog({
 				</DialogHeader>
 				{/* Mounted only while open, and anew for each record, so a search is always from the record shown. */}
 				{seed && recordVectors.length > 0 && (
-					<RecordSearch key={JSON.stringify(seed.key)} {...shared} vectors={recordVectors} seed={seed} />
+					<RecordSearch key={keyIdentity(seed.key)} {...shared} vectors={recordVectors} seed={seed} />
 				)}
 				{textVectors.length > 0 && <TextSearch {...shared} vectors={textVectors} state={textSearch} />}
 			</DialogContent>
@@ -397,9 +399,9 @@ function formatDistance(distance: unknown): string {
 }
 
 function sameKey(a: unknown, b: unknown): boolean {
-	return a === b || JSON.stringify(a) === JSON.stringify(b);
+	return a === b || keyIdentity(a) === keyIdentity(b);
 }
 
 function formatKey(key: unknown): string {
-	return typeof key === 'object' && key !== null ? JSON.stringify(key) : String(key);
+	return formatCellValue(key) ?? String(key);
 }

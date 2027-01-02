@@ -1,7 +1,7 @@
+import { FormWarning } from '@/components/ui/form/FormWarning';
 import { measurePasteCut, PasteCut } from '@/components/ui/form/measurePasteCut';
 import { useFormField } from '@/components/ui/form/useFormField';
 import { pluralize } from '@/lib/pluralize';
-import { TriangleAlertIcon } from 'lucide-react';
 import { ClipboardEvent, ClipboardEventHandler, useEffect, useRef, useState } from 'react';
 import { useWatch } from 'react-hook-form';
 
@@ -66,7 +66,7 @@ export function useLengthLimit(
 	return {
 		controlProps: { 'aria-describedby': formLengthHintId },
 		inputProps: { maxLength, onPaste: handlePaste },
-		hint: <FormLengthHint id={formLengthHintId} message={message} />,
+		hint: <FormWarning id={formLengthHintId} data-slot="form-length-hint" message={message} />,
 	};
 }
 
@@ -77,20 +77,4 @@ function describeLimit(maxLength: number, length: number) {
 	}
 	// Short of it only after a paste that stopped before a surrogate pair.
 	return length === maxLength ? `Maximum ${maxLength} characters reached.` : `Maximum ${maxLength} characters.`;
-}
-
-// Always rendered, so screen readers already track the live region when the message arrives.
-function FormLengthHint({ id, message }: { id: string; message: string | null }) {
-	return (
-		<p
-			id={id}
-			data-slot="form-length-hint"
-			aria-live="polite"
-			aria-atomic="true"
-			className={message ? 'flex items-start gap-1.5 text-sm text-amber-800 dark:text-yellow' : 'sr-only'}
-		>
-			{message && <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
-			{message}
-		</p>
-	);
 }

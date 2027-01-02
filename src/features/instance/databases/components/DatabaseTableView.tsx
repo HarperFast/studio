@@ -90,6 +90,7 @@ import {
 	SearchCondition,
 	SearchFilter,
 	searchFilterLeaves,
+	searchFiltersIdentity,
 	translateColumnFilterToSearchConditions,
 } from '@/integrations/api/instance/database/getSearchByConditions';
 import { getSearchByIdOptions, searchByIdInvalidationKey } from '@/integrations/api/instance/database/getSearchById';
@@ -319,7 +320,7 @@ export function DatabaseTableView({
 	// fetched: which end of it to open, plus the page to put the grid back on if that fetch brings
 	// nothing (an empty page, or a failed request -- both list queries are `retry: false`).
 	const [pendingRecordStep, setPendingRecordStep] = useState<
-		{ end: 'first' | 'last'; fromPage: number; totalRecords: number | undefined } | null
+		{ end: 'first' | 'last'; fromPage: number; totalRecords: number | undefined; isEstimated: boolean } | null
 	>(null);
 	// While that page loads, the open record is the one the user stepped away from -- so the editor
 	// shows nothing rather than a record its own header can no longer name.
@@ -368,8 +369,10 @@ export function DatabaseTableView({
 		tableName,
 	]);
 
+	// `undefined` when any value is refused: the others alone would search for something else.
 	const translateFilterValues = useCallback((values: Record<string, string | undefined>) => {
 		const conditions: SearchCondition[] = [];
+		let refused = false;
 		for (const key in values) {
 			const value = values[key];
 			if (value?.length) {
@@ -380,15 +383,17 @@ export function DatabaseTableView({
 							value,
 							attributesMap[key],
 							Object.hasOwn(relationshipInfoMap, key) ? relationshipInfoMap[key] : undefined,
+							recordEncoding,
 						),
 					);
 				} catch (err) {
-					toast.error(String(err));
+					toast.error(err instanceof Error ? err.message : String(err));
+					refused = true;
 				}
 			}
 		}
-		return conditions;
-	}, [attributesMap, relationshipInfoMap]);
+		return refused ? undefined : conditions;
+	}, [attributesMap, relationshipInfoMap, recordEncoding]);
 
 	const { filters: urlFilters }: { filters?: Record<string, string> } = useSearch({ strict: false });
 	const urlFiltersKey = JSON.stringify([databaseName, tableName, urlFilters ?? null]);
@@ -464,7 +469,10 @@ export function DatabaseTableView({
 	);
 
 	const applyFilters = useCallback(() => {
-		applySearchConditions(translateFilterValues(columnFiltersValues), columnFiltersValues);
+		const conditions = translateFilterValues(columnFiltersValues);
+		if (conditions) {
+			applySearchConditions(conditions, columnFiltersValues);
+		}
 	}, [applySearchConditions, translateFilterValues, columnFiltersValues]);
 	const clearFilters = useCallback(() => {
 		// Note sure why we need to resetFiltersForm twice here...
@@ -481,8 +489,8 @@ export function DatabaseTableView({
 		[instanceTable, relationshipInfoMap],
 	);
 	const advancedFilterSchema = useMemo(
-		() => ({ attributesMap, relationshipInfoMap }),
-		[attributesMap, relationshipInfoMap],
+		() => ({ attributesMap, relationshipInfoMap, encoding: recordEncoding }),
+		[attributesMap, relationshipInfoMap, recordEncoding],
 	);
 	const appliedFilterSummary = useMemo(
 		() => appliedSearchConditions && describeSearchFilters(appliedSearchConditions, advancedFilterSchema),
@@ -493,32 +501,16 @@ export function DatabaseTableView({
 			setAdvancedFilterSeed(appliedSearchConditions);
 			return;
 		}
-		const seed: SearchCondition[] = [];
-		for (const [key, value] of Object.entries(getFilterValues())) {
-			if (!value?.length) {
-				continue;
-			}
-			try {
-				seed.push(
-					...translateColumnFilterToSearchConditions(
-						key,
-						value,
-						attributesMap[key],
-						Object.hasOwn(relationshipInfoMap, key) ? relationshipInfoMap[key] : undefined,
-					),
-				);
-			} catch {
-				// An input that doesn't parse stays in the row for the user to fix.
-			}
+		const seed = translateFilterValues(getFilterValues());
+		if (seed) {
+			setAdvancedFilterSeed(seed);
 		}
-		setAdvancedFilterSeed(seed);
 	}, [
 		appliedSearchConditions,
 		advancedFilterApplied,
 		columnFiltersForm.formState.isDirty,
 		getFilterValues,
-		attributesMap,
-		relationshipInfoMap,
+		translateFilterValues,
 		setAdvancedFilterSeed,
 	]);
 	const applyAdvancedFilter = useCallback((conditions: SearchFilter[]) => {
@@ -554,9 +546,10 @@ export function DatabaseTableView({
 		const isInitialSync = appliedUrlFiltersKey.current === null;
 		appliedUrlFiltersKey.current = urlFiltersKey;
 		if (urlFilters) {
-			const outcome = applySearchConditions(translateFilterValues(urlFilters), urlFilters);
+			const conditions = translateFilterValues(urlFilters);
+			const outcome = conditions ? applySearchConditions(conditions, urlFilters) : 'refused';
 			// Kept dirty until the user agrees, so Apply Filters stays on offer if they don't, in place of an
-			// advanced filter's summary, as it would replace a typed filter. A refused vector leaves that summary.
+			// advanced filter's summary, as it would replace a typed filter. A refused filter leaves that summary.
 			if (outcome === 'asked' || (outcome === 'refused' && !advancedFilterApplied)) {
 				setAdvancedFilterApplied(false);
 				resetFiltersForm(onlyThese(urlFilters), { keepDefaultValues: true });
@@ -647,12 +640,12 @@ export function DatabaseTableView({
 	const isEstimatedCount = exactCount === undefined && estimatedRange !== undefined;
 
 	// Kept at the step's count instead, a stale count could shrink and then grow back to match it.
-	if (knownLastPage && knownLastPage.totalRecords !== totalRecords) {
-		setKnownLastPage(
-			lastPageProofHolds(knownLastPage, { totalRecords, isEstimated: isEstimatedCount }, pageSize)
-				? { ...knownLastPage, totalRecords }
-				: null,
-		);
+	if (
+		knownLastPage
+		&& (knownLastPage.totalRecords !== totalRecords || knownLastPage.isEstimated !== isEstimatedCount)
+	) {
+		const count = { totalRecords, isEstimated: isEstimatedCount };
+		setKnownLastPage(lastPageProofHolds(knownLastPage, count, pageSize) ? { ...knownLastPage, ...count } : null);
 	}
 
 	const useFilteredList = filtersToggled && !!appliedSearchConditions;
@@ -667,7 +660,7 @@ export function DatabaseTableView({
 		pageIndex,
 		pageSize,
 		sort,
-		useFilteredList ? appliedSearchConditions : null,
+		useFilteredList && appliedSearchConditions ? searchFiltersIdentity(appliedSearchConditions) : null,
 		onlyIfCached,
 		listEncoding,
 	]);
@@ -798,7 +791,12 @@ export function DatabaseTableView({
 	}
 	const extraAttributes = pageExtraAttributes
 		?? (heldExtraAttributes.key === extraAttributesKey ? heldExtraAttributes.extras : NO_EXTRA_ATTRIBUTES);
-	const { dataTableColumns } = formatBrowseDataTableHeader(instanceTable, relationshipInfoMap, extraAttributes);
+	const { dataTableColumns } = formatBrowseDataTableHeader(
+		instanceTable,
+		relationshipInfoMap,
+		extraAttributes,
+		pageEncoding,
+	);
 	// The table's count doesn't describe a filtered result set, and a search reports no count of its own.
 	const uncountedPage: UncountedPage | undefined = useFilteredList
 		? { rowCount: filteredTableData?.data.length, hasNextPage: filteredTableData?.hasNextPage }
@@ -1282,7 +1280,12 @@ export function DatabaseTableView({
 		// page on screen (the probe's empty answer among them), so the step reads it afresh.
 		queryClient.removeQueries({ queryKey: [instanceParams.entityId, databaseName, tableName], type: 'inactive' });
 		setPageIndex(targetPage);
-		setPendingRecordStep({ end: offset === 1 ? 'first' : 'last', fromPage: pageIndex, totalRecords });
+		setPendingRecordStep({
+			end: offset === 1 ? 'first' : 'last',
+			fromPage: pageIndex,
+			totalRecords,
+			isEstimated: isEstimatedCount,
+		});
 	}, [
 		openRowIndex,
 		pageRows,
@@ -1290,6 +1293,7 @@ export function DatabaseTableView({
 		pageIndex,
 		setPageIndex,
 		totalRecords,
+		isEstimatedCount,
 		queryClient,
 		instanceParams.entityId,
 		databaseName,
@@ -1330,11 +1334,16 @@ export function DatabaseTableView({
 			// An empty page forward is proof there is nothing past the page we came from -- the only
 			// proof available when that page was full. Backwards it means something else entirely
 			// (records disappeared behind us), so it must not mark that page as the last one.
-			const proof = { pageIndex: pendingRecordStep.fromPage, totalRecords: pendingRecordStep.totalRecords };
-			if (!lastPageProofHolds(proof, { totalRecords, isEstimated: isEstimatedCount }, pageSize)) {
+			const proof = {
+				pageIndex: pendingRecordStep.fromPage,
+				totalRecords: pendingRecordStep.totalRecords,
+				isEstimated: pendingRecordStep.isEstimated,
+			};
+			const count = { totalRecords, isEstimated: isEstimatedCount };
+			if (!lastPageProofHolds(proof, count, pageSize)) {
 				return;
 			}
-			setKnownLastPage({ ...proof, totalRecords });
+			setKnownLastPage({ ...proof, ...count });
 			toast.info('This is the last record');
 			return;
 		}

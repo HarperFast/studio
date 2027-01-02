@@ -1,4 +1,5 @@
 import { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { authStore } from '@/features/auth/store/authStore';
 import { parseSchema } from '@/features/instance/applications/lib/schema/parseSchema';
 import {
 	baseTypeName,
@@ -10,7 +11,7 @@ import {
 } from '@/features/instance/applications/lib/schema/types';
 import { getComponentFile } from '@/integrations/api/instance/applications/getComponentFile';
 import { APIDirectoryEntry, APIFileEntry, getComponents } from '@/integrations/api/instance/applications/getComponents';
-import { queryOptions } from '@tanstack/react-query';
+import { isCancelledError, type Query, type QueryClient, queryOptions } from '@tanstack/react-query';
 
 /**
  * Relationship declared in a component's `schema.graphql`.
@@ -100,6 +101,31 @@ export function getSchemaRelationshipsQueryOptions(params: InstanceClientIdConfi
 	});
 }
 
+/**
+ * For a read outside a query, which `invalidateComponentSchemas` would otherwise fail by cancelling it, or answer with the
+ * map it reverts to. Each extra read needs another change during the last one, so the loop ends.
+ */
+export async function fetchSchemaRelationships(queryClient: QueryClient, params: InstanceClientIdConfig) {
+	const options = getSchemaRelationshipsQueryOptions(params);
+	const signOutGeneration = authStore.getSignOutGeneration(params.entityId);
+	for (;;) {
+		const changesBefore = schemaChanges;
+		try {
+			const map = await queryClient.fetchQuery(options);
+			if (schemaChanges === changesBefore) {
+				return map;
+			}
+		} catch (error) {
+			if (!isCancelledError(error) || schemaChanges === changesBefore) {
+				throw error;
+			}
+		}
+		if (authStore.getSignOutGeneration(params.entityId) !== signOutGeneration) {
+			throw new Error('The session ended before the schemas were read.');
+		}
+	}
+}
+
 export function getSchemaTableFilesQueryOptions(params: InstanceClientIdConfig & { enabled?: boolean }) {
 	return queryOptions({
 		queryKey: [params.entityId, 'schema-table-files'] as const,
@@ -112,6 +138,32 @@ export function getSchemaTableFilesQueryOptions(params: InstanceClientIdConfig &
 	});
 }
 
+let schemaChanges = 0;
+
+const SCHEMA_QUERIES: ReadonlySet<unknown> = new Set([
+	'component-schemas',
+	'schema-relationships',
+	'schema-table-files',
+]);
+
+/**
+ * Call after Studio changes component files. Every instance's and cluster's schemas go stale, not only the page's: a
+ * replicated write changes the files of each member, and which cached entities those are isn't known here. Only a read
+ * Browse is observing runs again at once. The maps read the schemas through `fetchQuery`, which would hand back schemas
+ * still fresh by their `staleTime`, so all three go stale together. A read in flight was sent before the change, so it
+ * is cancelled rather than left to land as current.
+ */
+export async function invalidateComponentSchemas(queryClient: QueryClient) {
+	schemaChanges += 1;
+	const filters = { predicate: ({ queryKey }: Query) => SCHEMA_QUERIES.has(queryKey[1]) };
+	await queryClient.cancelQueries(filters);
+	return queryClient.invalidateQueries(filters);
+}
+
+export function isSchemaFile(file: string) {
+	return file.endsWith('.graphql');
+}
+
 function collectGraphqlFiles(root: APIDirectoryEntry | undefined): Array<{ project: string; file: string }> {
 	const files: Array<{ project: string; file: string }> = [];
 	for (const component of root?.entries ?? []) {
@@ -122,7 +174,7 @@ function collectGraphqlFiles(root: APIDirectoryEntry | undefined): Array<{ proje
 			for (const entry of entries) {
 				if ('entries' in entry) {
 					walk(entry.entries, `${prefix}${entry.name}/`);
-				} else if (entry.name.endsWith('.graphql')) {
+				} else if (isSchemaFile(entry.name)) {
 					files.push({ project: component.name, file: `${prefix}${entry.name}` });
 				}
 			}

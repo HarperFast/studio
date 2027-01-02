@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
+import { authStore } from '@/features/auth/store/authStore';
 import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import type { Cluster, Instance, User } from '@/integrations/api/api.patch';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InstanceActionsMenu } from './InstanceActionsMenu';
@@ -13,7 +14,10 @@ const state = vi.hoisted(() => ({
 	run: vi.fn(),
 	statusEnabled: [] as (boolean | undefined)[],
 	availability: undefined as string | undefined,
+	instanceUser: undefined as unknown,
 }));
+const { onInstanceLogoutSubmit } = vi.hoisted(() => ({ onInstanceLogoutSubmit: vi.fn() }));
+vi.mock('@/integrations/api/instance/auth/onInstanceLogoutSubmit', () => ({ onInstanceLogoutSubmit }));
 vi.mock('@tanstack/react-router', () => ({
 	useParams: () => ({ organizationId: 'org-a', clusterId: 'clu-b' }),
 	Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
@@ -24,11 +28,11 @@ vi.mock(
 	async importOriginal => ({
 		...await importOriginal<typeof import('@/hooks/useAuth')>(),
 		useCloudAuth: () => ({ user: state.user }),
-		useInstanceAuth: () => ({ user: undefined, isLoading: false }),
+		useInstanceAuth: () => ({ user: state.instanceUser, isLoading: false }),
 	}),
 );
-vi.mock('@/config/useInstanceClient', () => ({
-	useInstanceClient: () => ({}),
+vi.mock('@/config/useInstanceClient', async importOriginal => ({
+	...await importOriginal<typeof import('@/config/useInstanceClient')>(),
 	useInstanceClientIdParams: () => ({}),
 }));
 vi.mock('@/integrations/api/instance/status/getStatus', async importOriginal => ({
@@ -58,6 +62,11 @@ afterEach(() => {
 	state.run.mockClear();
 	state.statusEnabled = [];
 	state.availability = undefined;
+	state.instanceUser = undefined;
+	onInstanceLogoutSubmit.mockReset();
+	for (const id of ['ins-c', 'clu-b']) {
+		authStore.signOutLocally(id);
+	}
 });
 
 const instance = {
@@ -172,5 +181,23 @@ describe('InstanceActionsMenu container ops once the plan has ended', () => {
 			{ id: 'clu-b', organizationId: ORG, status: 'STOPPED' } as Cluster,
 		);
 		expect(screen.getByRole('menuitem', { name: 'Start' })).toBeTruthy();
+	});
+});
+
+describe('InstanceActionsMenu Direct Sign Out', () => {
+	it("signs out over the instance's own connection, not through the cluster's Fabric Connect proxy (#1974)", async () => {
+		state.user = member('operators');
+		state.instanceUser = { username: 'admin' };
+		authStore.flagForFabricConnect('clu-b', true);
+		onInstanceLogoutSubmit.mockResolvedValue({ message: 'Logout successful' });
+		openMenu({ ...instance, clusterId: 'clu-b' } as Instance);
+
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Direct Sign Out' }));
+
+		await waitFor(() => expect(authStore.checkForFabricConnect('clu-b')).toBe(false));
+		expect(onInstanceLogoutSubmit.mock.calls.map(([{ entityId, instanceClient }]) => ({
+			entityId,
+			baseURL: instanceClient.defaults.baseURL,
+		}))).toEqual([{ entityId: 'ins-c', baseURL: 'https://ins-c.example.com/' }]);
 	});
 });

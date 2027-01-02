@@ -29,6 +29,10 @@ export interface TableSizeRecord {
 export interface TimeRange {
 	startTime: number;
 	endTime: number;
+	/** Bucket size the window is fetched and drawn at — the Status page's
+	 *  resolution pick. Omitted, charts use the default for the window's
+	 *  length (`renderBucketMs`). */
+	bucketMs?: number;
 }
 
 export type ViewMode = 'aggregate' | 'per-node';
@@ -51,7 +55,9 @@ export type FieldExpr =
 export type Transform =
 	| { kind: 'raw' }
 	| { kind: 'scale'; factor: number }
-	/** `value / period × 1000` → per-second. Returns null when `period ≤ 0`. */
+	/** `value / period × 1000` → per-second, where the pipeline takes `period`
+	 *  as the chart point's duration when it draws on the window's points
+	 *  (ratePoints.ts). Returns null when `period ≤ 0`. */
 	| { kind: 'rate' }
 	/** Passthrough for [0, 1] fractions; primitives render as percent. */
 	| { kind: 'ratio' }

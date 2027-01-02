@@ -24,6 +24,8 @@ type ConfirmDeletionModalProps = {
 	trigger?: ReactNode;
 	presentParticiple?: 'Deleting' | 'Terminating' | string;
 	transitiveVerb?: 'Delete' | 'Terminate' | string;
+	/** Shown in place of the warning and the name prompt; while it is set, the deletion can't be confirmed. */
+	confirmBlockedBy?: ReactNode;
 };
 
 export function ConfirmDeletionModal(
@@ -60,13 +62,15 @@ function ConfirmDeletionContent({
 	deletionPending,
 	presentParticiple = 'Deleting',
 	transitiveVerb = 'Delete',
+	confirmBlockedBy,
 }: Omit<ConfirmDeletionModalProps, 'isModalOpen' | 'trigger'>) {
 	const promptId = useId();
 	const [typedName, setTypedName] = useState('');
 	const expectedName = collapseWhitespace(nameOfThingBeingDeleted ?? '');
 	const typedNameMatches = !!nameOfThingBeingDeleted && typedName !== ''
 		&& collapseWhitespace(typedName) === expectedName;
-	const canConfirm = !deletionPending && (!requireTypedName || typedNameMatches);
+	const blocked = !!confirmBlockedBy;
+	const canConfirm = !blocked && !deletionPending && (!requireTypedName || typedNameMatches);
 
 	return (
 		<>
@@ -76,7 +80,8 @@ function ConfirmDeletionContent({
 				</DialogTitle>
 				<DialogDescription>This action cannot be undone.</DialogDescription>
 			</DialogHeader>
-			{!hideDataLossWarning && (
+			{blocked && <div className="my-5">{confirmBlockedBy}</div>}
+			{!blocked && !hideDataLossWarning && (
 				<div className="p-3 my-5 rounded-md border border-destructive bg-destructive/10 text-foreground">
 					<p className="flex space-x-1 font-semibold align-baseline">
 						<OctagonAlert className="inline-block size-5 text-destructive" /> <span>Warning</span>
@@ -88,7 +93,7 @@ function ConfirmDeletionContent({
 					</p>
 				</div>
 			)}
-			{requireTypedName && (
+			{!blocked && requireTypedName && (
 				<div className="flex flex-col gap-2">
 					{/* Not a Label: Radix's Label cancels double-click selection, and the name should be copyable. */}
 					<p id={promptId} className="text-sm font-medium">

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	extensionKey: 'harper-vault.vault',
+	editorPath: '/org/clu/apps' as string | undefined,
 	pages: [] as PlacedExtensionPage[],
 	dataSource: {
 		id: 'test',
@@ -27,7 +28,15 @@ const mocks = vi.hoisted(() => ({
 	} satisfies ExtensionDataSource,
 }));
 
-vi.mock('@tanstack/react-router', () => ({ useParams: () => ({ extensionKey: mocks.extensionKey }) }));
+vi.mock('@tanstack/react-router', () => ({
+	useParams: () => ({ extensionKey: mocks.extensionKey }),
+	Link: ({ to, search, children, ...props }: { to: string; search: { open: string }; children: React.ReactNode }) => (
+		<a href={`${to}?open=${encodeURIComponent(search.open)}`} {...props}>{children}</a>
+	),
+}));
+vi.mock('@/features/instance/applications/useApplicationsEditorPath', () => ({
+	useApplicationsEditorPath: () => mocks.editorPath,
+}));
 vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
 	useExtensionPages: () => mocks.pages,
 	useExtensionDataSource: () => mocks.dataSource,
@@ -37,6 +46,7 @@ vi.mock('@/features/instance/extensions/useStudioExtensions', () => ({
 afterEach(() => {
 	cleanup();
 	mocks.extensionKey = 'harper-vault.vault';
+	mocks.editorPath = '/org/clu/apps';
 });
 
 const superUser: LocalRolePermission = { super_user: true };
@@ -130,6 +140,33 @@ describe('ExtensionPage', () => {
 		expect(await screen.findByDisplayValue('stored in B')).toBeTruthy();
 		expect(screen.queryByDisplayValue('edited on the first page')).toBeNull();
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true));
+	});
+
+	it("links an app's own page back to the app in Applications", () => {
+		renderPage({ application: 'harper-vault' });
+		const link = screen.getByRole('link', { name: 'harper-vault' });
+		expect(link.getAttribute('href')).toBe('/org/clu/apps?open=harper-vault');
+		expect(screen.queryByText(/Loaded by/)).toBeNull();
+	});
+
+	it("names a plugin's page by its plugin chain and the app that loads it, linking back to the app", () => {
+		mocks.extensionKey = 'shop.@harperfast/cache.store.vault';
+		renderPage({
+			component: 'shop.@harperfast/cache.store',
+			application: 'shop',
+			plugins: ['@harperfast/cache', 'store'],
+		});
+		expect(screen.getByTitle('The plugin that added this page').textContent).toBe('@harperfast/cache › store');
+		expect(screen.getByText(/Loaded by/).textContent).toBe('Loaded by shop');
+		expect(screen.getByRole('link', { name: 'shop' }).getAttribute('href')).toBe('/org/clu/apps?open=shop');
+	});
+
+	it('names the app without a link where Applications is out of reach', () => {
+		mocks.editorPath = undefined;
+		mocks.extensionKey = 'shop.cache.vault';
+		renderPage({ component: 'shop.cache', application: 'shop', plugins: ['cache'] });
+		expect(screen.getByText(/Loaded by/).textContent).toBe('Loaded by shop');
+		expect(screen.queryByRole('link')).toBeNull();
 	});
 
 	it("refuses a page that lists one of Harper's own operations, saying which, not blaming the role", () => {

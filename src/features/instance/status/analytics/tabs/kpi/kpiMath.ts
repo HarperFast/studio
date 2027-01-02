@@ -1,6 +1,6 @@
 // Pure math for the Health-tab KPI stat strip: collapse a pipeline SeriesData
 // into one cluster-level point list, then reduce it to the tile's headline
-// (latest bucket), window aggregate (mean of buckets), and the delta vs the
+// (newest point), window aggregate (mean of buckets), and the delta vs the
 // previous window. Kept free of React/query imports so it unit-tests plain.
 
 import type { SeriesData } from '../../types/analytics';
@@ -53,7 +53,7 @@ export function collapseSeries(data: SeriesData, combine: KpiCombine, includeDim
 		});
 }
 
-/** Headline value: the most recent bucket's y. Null when the window is empty. */
+/** Headline value: the newest point's y. Null when the window is empty. */
 export function latestValue(points: KpiPoint[]): number | null {
 	return points.length > 0 ? points[points.length - 1].y : null;
 }

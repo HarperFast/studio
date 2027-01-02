@@ -16,7 +16,7 @@
 import type { Aggregator, FieldSpec, MetricSpec, Series, SeriesData, SeriesPoint, Transform } from '../types/analytics';
 import { aggregate } from './aggregators';
 
-/** True when a field's value has already been divided by its period, i.e. it is
+/** True when a field's value has already been divided by a time, i.e. it is
  *  an *intensive* per-second quantity. Such values must never be re-summed
  *  across time — two consecutive 1000 B/s samples are 1000 B/s, not 2000. */
 export function isRateTransform(transform: Transform | undefined): boolean {
@@ -33,8 +33,8 @@ export function isRateTransform(transform: Transform | undefined): boolean {
  * does", with two corrections:
  *
  * - **rate fields** collapse with `mean`, never `sum` (see `isRateTransform`).
- *   Equal-weighted because Harper emits one row per node per period at a fixed
- *   cadence, so every point in a coarse bucket covers the same span.
+ *   runPipeline already took them over the window's points (ratePoints.ts), so
+ *   a coarse bucket holds one point per series and the fold leaves it as is.
  * - **percentiles** collapse with `max`. A p95-of-p95s is not a p95, and of the
  *   two defensible approximations an operator wants the one that keeps spikes
  *   visible rather than smoothing them away at 7 d / 30 d.

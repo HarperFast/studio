@@ -13,6 +13,15 @@ const wantsHtml = (accept) =>
 		return !quality || Number(quality.slice(2)) > 0;
 	});
 
+// The Harper Fabric iOS app (HarperFast/studio-mobile) signs in through an ASWebAuthenticationSession whose https
+// callback must be on a domain associated with the app. Apple does not say which service that association needs,
+// so the app is listed under both.
+const iosAppId = '4979PWC2QY.fast.harper.fabric';
+const appleAppSiteAssociation = JSON.stringify({
+	applinks: { details: [{ appIDs: [iosAppId], components: [{ '/': '/app/oauth/callback' }] }] },
+	webcredentials: { apps: [iosAppId] },
+});
+
 async function isFile(path) {
 	try {
 		return (await stat(path)).isFile();
@@ -33,6 +42,11 @@ export default async (fastify) => {
 	// snapshot of the files present at boot: deploys land a new `web/` with `restart=false`, so a
 	// per-file route table 404s every newly hashed bundle until something restarts the component.
 	fastify.register(fastifyStatic, { root, serve: false });
+
+	// A route rather than a file: `@fastify/static` ignores dotfile paths, and Apple needs JSON with no extension.
+	fastify.get('/.well-known/apple-app-site-association', function(req, reply) {
+		return reply.type('application/json').header('Cache-Control', 'public, max-age=3600').send(appleAppSiteAssociation);
+	});
 
 	fastify.get('/', function(req, reply) {
 		return sendDocument(reply, 'index.html', '1m');

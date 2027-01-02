@@ -22,6 +22,8 @@ interface Params {
 	/** Omit to leave the cluster's cert intent as it is: central manager reads an absent flag as
 	 *  unchanged, where `false` revokes it. */
 	generateDomainCerts?: boolean;
+	/** Sends the unchanged list only while one of these instances is still FAILED in the fresh read. */
+	repairInstanceIds?: string[];
 }
 
 export class DomainChangeRefusedError extends Error {
@@ -48,7 +50,9 @@ export function useSetDomainIdsOnCluster() {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationKey: setDomainIdsMutationKey,
-		mutationFn: async ({ clusterId, organizationId, add = [], remove, generateDomainCerts }: Params) => {
+		mutationFn: async (
+			{ clusterId, organizationId, add = [], remove, generateDomainCerts, repairInstanceIds }: Params,
+		) => {
 			// The PUT replaces the whole list and central manager unbinds whatever it leaves out, so the
 			// list is built from a fresh read, not from what this page last saw: another tab or member
 			// may have bound a domain since. Read around the query cache, whose error handler would toast
@@ -59,6 +63,11 @@ export function useSetDomainIdsOnCluster() {
 			]);
 			queryClient.setQueryData(getClusterInfoQueryOptions(clusterId).queryKey, cluster);
 			queryClient.setQueryData(getOrganizationDomainsQueryOptions(organizationId).queryKey, domains);
+			const repaired = repairInstanceIds
+				&& !cluster.instances?.some((instance) =>
+					instance?.status === 'FAILED' && repairInstanceIds.includes(instance.id)
+				);
+			if (repaired) { return; }
 			const refusal = describeClusterNotChangeable(cluster)
 				?? describeUnsendableDomainChange(cluster, { add, remove }, domains);
 			if (refusal) {

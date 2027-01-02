@@ -1,10 +1,10 @@
-import { ConfirmDeletionModal } from '@/components/ConfirmDeletionModal';
 import { SubNavMenu } from '@/components/SubNavMenu';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { getCurrentUserQueryOptions } from '@/features/auth/queries/getCurrentUser';
+import { DeleteOrganizationModal } from '@/features/organizations/components/DeleteOrganizationModal';
 import { OAuthLockedOrgCard } from '@/features/organizations/components/OAuthLockedOrgCard';
 import { OrgCard } from '@/features/organizations/components/OrgCard';
 import {
@@ -351,14 +351,14 @@ export function OrganizationsIndex() {
 					</div>
 				)}
 			</section>
-			{deleteOrgInfo && (
-				<ConfirmDeletionModal
-					typeOfThingBeingDeleted="organization"
-					nameOfThingBeingDeleted={deleteOrgInfo.organizationName}
-					isModalOpen={isDeleteOrgModalOpen}
-					setIsModalOpen={() => setIsDeleteOrgModalOpen(false)}
-					deletionConfirmed={() => handleDeleteOrg(deleteOrgInfo)}
-					deletionPending={isDeletingOrgPending}
+			{deleteOrgInfo && isDeleteOrgModalOpen && (
+				<DeleteOrganizationModal
+					key={deleteOrgInfo.organizationId}
+					organizationId={deleteOrgInfo.organizationId}
+					organizationName={deleteOrgInfo.organizationName}
+					onClose={() => setIsDeleteOrgModalOpen(false)}
+					onConfirm={() => handleDeleteOrg(deleteOrgInfo)}
+					pending={isDeletingOrgPending}
 				/>
 			)}
 		</>

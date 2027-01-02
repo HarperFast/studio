@@ -1,5 +1,5 @@
 import { apiClient } from '@/config/apiClient';
-import type { UsageMetricKey, UsageMetrics } from '@/integrations/api/cluster/getClusterUsage';
+import type { OverageCause, TopUp, UsageMetrics } from '@/integrations/api/cluster/getClusterUsage';
 import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query';
 
 // Response of central-manager's GET /Cluster/:id/usage/history (HarperFast/central-manager#941): the
@@ -20,8 +20,10 @@ export interface PastCycleRegion {
 	/** Charged blocks not on an invoice yet. */
 	uninvoicedBlockCount: number;
 	topUpCount: number;
-	topUps: Array<{ createdAt: string | null; usedShare: number; chargeUsd: number }>;
-	overageCause: { metric: UsageMetricKey | null; ranOutAt: string | null } | null;
+	topUps: TopUp[];
+	overageCause: OverageCause | null;
+	/** Absent from a server that predates it. */
+	latestOverageCause?: OverageCause | null;
 	stripeInvoiceIds: string[];
 }
 

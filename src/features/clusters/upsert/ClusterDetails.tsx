@@ -7,6 +7,7 @@ import { RECORD_LOCKS_MIN_VERSION, supportsRecordLocks } from '@/features/cluste
 import { HarperVersionsResponse } from '@/features/clusters/queries/getHarperVersionsQuery';
 import { SubmitPendingNote } from '@/features/clusters/upsert/components/SubmitPendingNote';
 import { ClusterAbbreviatedName } from '@/features/clusters/upsert/fields/ClusterAbbreviatedName';
+import { ClusterBatchSize } from '@/features/clusters/upsert/fields/ClusterBatchSize';
 import { ClusterDeploymentDescription } from '@/features/clusters/upsert/fields/ClusterDeploymentDescription';
 import { ClusterFQDN } from '@/features/clusters/upsert/fields/ClusterFQDN';
 import { ClusterGrantId } from '@/features/clusters/upsert/fields/ClusterGrantId';
@@ -19,7 +20,7 @@ import { ClusterSkipGtmWait } from '@/features/clusters/upsert/fields/ClusterSki
 import { ClusterVersion } from '@/features/clusters/upsert/fields/ClusterVersion';
 import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingStep';
 import { SchemaCloudInstanceTypes, SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
-import { ClusterGrant } from '@/integrations/api/api.patch';
+import { PickableGrant } from '@/lib/grantOffer';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, Layers3, Loader2, Server, Sparkles } from 'lucide-react';
 import { ReactNode, useEffect, useMemo, useState } from 'react';
@@ -46,6 +47,7 @@ interface ClusterDetailsProps {
 	isPending: boolean;
 	mode: 'version' | undefined;
 	partialUpgrade: PartialUpgrade | null;
+	maxBatchSize?: number;
 	recordLocksOn: boolean;
 	onRecordLocksUserChange?: () => void;
 	regionLocations: SchemaRegion[] | undefined;
@@ -54,8 +56,8 @@ interface ClusterDetailsProps {
 	regionSetFrozen?: boolean;
 	currentPlanId?: string;
 	planLevelFloor?: number;
-	/** The organization's unclaimed vouchers, offered on create. */
-	unboundGrants?: ClusterGrant[];
+	/** The grants to pick from: the organization's unclaimed ones on create, the cluster's pending comp on edit. */
+	unboundGrants?: PickableGrant[];
 	/** Set when this user may redeem a promo code for the organization from the create form. */
 	promoCodeOrganizationId?: string;
 	/** A scoped grant is selected: its plan and regions are the request, so those pickers lock. */
@@ -73,6 +75,7 @@ interface ClusterDetailsProps {
 	resubmitsCurrentPlan?: boolean;
 	currentPlanRetired?: boolean;
 	planFittingRegionIds?: ReadonlySet<string>;
+	onRegionPicked?: () => void;
 	organizationId: string;
 	canUseCustomRegions: boolean;
 	canDefineCustomRegions: boolean;
@@ -96,6 +99,7 @@ export function ClusterDetails({
 	isPending,
 	mode,
 	partialUpgrade,
+	maxBatchSize = 1,
 	recordLocksOn,
 	onRecordLocksUserChange,
 	regionLocations,
@@ -116,6 +120,7 @@ export function ClusterDetails({
 	currentDeployment = null,
 	currentPlanRetired = false,
 	planFittingRegionIds,
+	onRegionPicked,
 	organizationId,
 	canUseCustomRegions,
 	canDefineCustomRegions,
@@ -325,6 +330,7 @@ export function ClusterDetails({
 							</p>
 						)}
 						<ClusterSkipGtmWait className="col-span-3 md:col-span-6" form={form} />
+						<ClusterBatchSize className="col-span-3 md:col-span-6" form={form} max={maxBatchSize} />
 						{partialUpgrade && (
 							<p className="col-span-3 md:col-span-6 max-w-prose text-xs font-light text-amber-600 dark:text-amber-400">
 								{partialUpgrade.behindCount} of {partialUpgrade.total} instances{' '}
@@ -404,15 +410,13 @@ export function ClusterDetails({
 							<CardDescription>Choose your infrastructure and the capacity your workload needs.</CardDescription>
 						</CardHeader>
 						<CardContent className="grid min-w-0 grid-cols-3 items-start gap-6 py-6 text-foreground md:grid-cols-6">
-							{!clusterId && (
-								<ClusterGrantId
-									className="col-span-3 md:col-span-6"
-									form={form}
-									unboundGrants={unboundGrants}
-									planNameById={planNameById}
-									regionNameById={regionNameById}
-								/>
-							)}
+							<ClusterGrantId
+								className="col-span-3 md:col-span-6"
+								form={form}
+								unboundGrants={unboundGrants}
+								planNameById={planNameById}
+								regionNameById={regionNameById}
+							/>
 							{!clusterId && promoCodeOrganizationId && (
 								<ClusterPromoCode
 									className="col-span-3 md:col-span-6"
@@ -445,7 +449,7 @@ export function ClusterDetails({
 									<ClusterRegions
 										disabled={regionSetFrozen || lockedByGrant}
 										disabledReason={lockedByGrant
-											? 'Set by the grant chosen above. Choose None there to pick your own regions.'
+											? "Set by the grant chosen above. Choose “Don't use a grant” there to pick your own regions."
 											: undefined}
 										form={form}
 										regionLocations={regionLocations}
@@ -454,6 +458,7 @@ export function ClusterDetails({
 										regionLookup={regionLookup}
 										regionNameToLatencyToRegion={regionNameToLatencyToRegion}
 										planFittingRegionIds={planFittingRegionIds}
+										onRegionPicked={onRegionPicked}
 										organizationId={organizationId}
 										canUseCustomRegions={canUseCustomRegions}
 										canDefineCustomRegions={canDefineCustomRegions}

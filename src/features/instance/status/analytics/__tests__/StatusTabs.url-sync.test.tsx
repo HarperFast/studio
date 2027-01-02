@@ -164,14 +164,14 @@ describe('StatusTabs auto-refresh params', () => {
 	it("opens Jobs with its own auto-refresh off rather than the charts' 60s", async () => {
 		mount();
 		await switchTo('Jobs');
-		expect(lastSearch()).toEqual({ tab: 'jobs', range: '1h', refresh: 60_000, jobsRefresh: 0 });
+		expect(lastSearch()).toEqual({ tab: 'jobs', range: '1h', bucket: 0, refresh: 60_000, jobsRefresh: 0 });
 	});
 
 	it('carries both intervals across tab switches unchanged', async () => {
 		currentSearch = { tab: 'jobs', refresh: 0, jobsRefresh: 30_000 };
 		mount();
 		await switchTo('Health');
-		expect(lastSearch()).toEqual({ tab: 'health', range: '1h', refresh: 0, jobsRefresh: 30_000 });
+		expect(lastSearch()).toEqual({ tab: 'health', range: '1h', bucket: 0, refresh: 0, jobsRefresh: 30_000 });
 	});
 
 	async function pick(trigger: HTMLElement, option: string | RegExp) {
@@ -182,14 +182,60 @@ describe('StatusTabs auto-refresh params', () => {
 	it("leaves Jobs' interval alone when the charts' range changes", async () => {
 		currentSearch = { tab: 'health', jobsRefresh: 30_000 };
 		mount();
-		await pick(screen.getAllByRole('combobox').find((el) => el.textContent?.includes('Last 1 hour'))!, /Last 6 hours/);
-		expect(lastSearch()).toEqual({ tab: 'health', range: '6h', refresh: 60_000, jobsRefresh: 30_000 });
+		await pick(screen.getByRole('combobox', { name: 'Time range' }), /Last 6 hours/);
+		expect(lastSearch()).toEqual({ tab: 'health', range: '6h', bucket: 0, refresh: 60_000, jobsRefresh: 30_000 });
 	});
 
 	it("leaves Jobs' interval alone when the charts' interval changes", async () => {
 		currentSearch = { tab: 'health', jobsRefresh: 30_000 };
 		mount();
 		await pick(screen.getByRole('combobox', { name: 'Auto-refresh interval' }), '5m');
-		expect(lastSearch()).toEqual({ tab: 'health', range: '1h', refresh: 300_000, jobsRefresh: 30_000 });
+		expect(lastSearch()).toEqual({ tab: 'health', range: '1h', bucket: 0, refresh: 300_000, jobsRefresh: 30_000 });
+	});
+});
+
+describe('StatusTabs resolution param', () => {
+	const lastSearch = () => navigateMock.mock.lastCall?.[0].search;
+
+	async function pick(trigger: HTMLElement, option: string | RegExp) {
+		fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+		fireEvent.click(await screen.findByRole('option', { name: option }));
+	}
+
+	it('records a picked resolution as the bucket param', async () => {
+		currentSearch = { tab: 'health', range: '7d' };
+		mount();
+		await pick(screen.getByRole('combobox', { name: 'Resolution' }), /^15 minutes/);
+		expect(lastSearch()).toMatchObject({ range: '7d', bucket: 900_000 });
+	});
+
+	it("stores the range's default resolution as 0, keeping it out of the URL", async () => {
+		currentSearch = { tab: 'health', range: '7d', bucket: 900_000 };
+		mount();
+		await pick(screen.getByRole('combobox', { name: 'Resolution' }), /^1 hour/);
+		expect(lastSearch()).toMatchObject({ range: '7d', bucket: 0 });
+	});
+
+	it("starts a new range at that range's default resolution", async () => {
+		currentSearch = { tab: 'health', range: '7d', bucket: 900_000 };
+		mount();
+		await pick(screen.getByRole('combobox', { name: 'Time range' }), /Last 30 days/);
+		expect(lastSearch()).toMatchObject({ range: '30d', bucket: 0 });
+	});
+
+	it('keeps the resolution across tab switches', async () => {
+		currentSearch = { tab: 'health', range: '7d', bucket: 900_000 };
+		mount();
+		const trigger = screen.getByRole('tab', { name: 'Traffic' });
+		await act(async () => {
+			fireEvent.mouseDown(trigger, { button: 0 });
+		});
+		expect(lastSearch()).toMatchObject({ tab: 'traffic', range: '7d', bucket: 900_000 });
+	});
+
+	it('shows the picked resolution on its trigger', () => {
+		currentSearch = { tab: 'health', range: '7d', bucket: 900_000 };
+		mount();
+		expect(screen.getByRole('combobox', { name: 'Resolution' }).textContent).toContain('15 minutes');
 	});
 });

@@ -29,6 +29,7 @@ interface ClusterRegionsProps {
 	regionLookup: RegionLookup;
 	regionNameToLatencyToRegion: Record<string, Record<string, SchemaRegion>>;
 	planFittingRegionIds?: ReadonlySet<string>;
+	onRegionPicked?: () => void;
 	premiumOnlyRegions: PremiumOnlyRegions;
 	usageScale: UsageScale;
 	selectedPlan: SchemaPlan | undefined;
@@ -52,6 +53,7 @@ export function ClusterRegions({
 	regionLookup,
 	regionNameToLatencyToRegion,
 	planFittingRegionIds,
+	onRegionPicked,
 	premiumOnlyRegions,
 	usageScale,
 	selectedPlan,
@@ -182,6 +184,7 @@ export function ClusterRegions({
 					regionNameToLatencyToRegion={regionNameToLatencyToRegion}
 					allowedRegionIds={allowedRegionIds}
 					planFittingRegionIds={planFittingRegionIds}
+					onPicked={onRegionPicked}
 					premiumOnlyRegions={premiumOnlyRegions}
 					usageScale={usageScale}
 					selectedPlan={selectedPlan}

@@ -4,45 +4,59 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
+import { authStore } from '@/features/auth/store/authStore';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
 import { measureProjectPackage, packageCaution } from '@/features/instance/applications/lib/projectPackageSize';
-import { usePackageComponentMutation } from '@/integrations/api/instance/applications/packageComponent';
+import {
+	supportsStreamedPackage,
+	useDownloadApplicationMutation,
+} from '@/integrations/api/instance/applications/packageComponent';
+import { getRegistrationInfoQueryOptions } from '@/integrations/api/instance/status/getRegistrationInfo';
 import { attemptToRestoreFocus } from '@/lib/attemptToRestoreFocus';
+import { triggerBlobDownload } from '@/lib/download';
 import { setWatchedValue, useWatchedValue } from '@/lib/events/watcher';
+import { everyMemberRuns } from '@/lib/everyMemberRuns';
 import { humanFileSize } from '@/lib/humanFileSize';
+import { sendsThroughProxy } from '@/lib/urls/isDirectOperationsUrl';
+import { describeError } from '@/react-query/queryClient';
+import { useQuery } from '@tanstack/react-query';
 import { AlertTriangleIcon, DownloadIcon } from 'lucide-react';
-import { ChangeEvent, MouseEvent, useCallback, useMemo, useState } from 'react';
+import { ChangeEvent, MouseEvent, useCallback, useMemo, useReducer, useRef, useState } from 'react';
 import { toast } from 'sonner';
-
-/**
- * Decode the base64 archive Harper returns into bytes.
- *
- * Allocates once and fills in a loop rather than `Uint8Array.from(str, c => c.charCodeAt(0))`,
- * which runs a JS callback per byte — hundreds of millions of them for a large application,
- * all on the main thread. This is still O(n) memory on top of the `atob` copy; the real fix is
- * a streamed archive (HarperFast/harper#2150). Until then the modal warns first — see
- * `measureProjectPackage`.
- */
-function decodeArchive(payload: string): Uint8Array<ArrayBuffer> {
-	const binary = atob(payload);
-	// Allocated over an explicit ArrayBuffer: a bare `new Uint8Array(n)` widens to
-	// ArrayBufferLike, which TS 5.7+ rejects as a BlobPart.
-	const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-	for (let i = 0; i < binary.length; i++) {
-		bytes[i] = binary.charCodeAt(i);
-	}
-	return bytes;
-}
 
 export function DownloadApplicationModal() {
 	const { value: isModalOpen, trigger } = useWatchedValue('ShowDownloadApplicationModal', false);
 
 	const instanceParams = useInstanceClientIdParams();
+	const { entityId, instanceClient } = instanceParams;
+	const isCluster = instanceParams.entityType === 'cluster';
 	const { openedEntry, rootEntries } = useEditorView();
-	const { mutate: packageComponent, isPending, isSuccess } = usePackageComponentMutation();
-	const actionStatus = isSuccess ? `Downloaded` : isPending ? `Downloading` : 'Download';
+	// mutateAsync, not mutate's per-call callbacks, which React Query drops once this modal unmounts.
+	const { mutateAsync: downloadApplication, isPending, reset } = useDownloadApplicationMutation();
+	const actionStatus = isPending ? 'Downloading' : 'Download';
+
+	// Fabric Connect relays JSON, so only a direct connection can carry the stream. A page opened through the proxy stays
+	// on it: another tab can remove the Fabric Connect flag, and the direct address may be unreachable.
+	const connectsDirectly = () => !sendsThroughProxy(instanceClient) && authStore.isDirectConnection(entityId);
+	const isDirect = connectsDirectly();
+	const registration = useQuery({
+		...getRegistrationInfoQueryOptions(instanceParams),
+		enabled: isModalOpen && isDirect,
+	});
+	const cluster = useQuery({
+		...getClusterInfoQueryOptions(entityId),
+		enabled: isModalOpen && isDirect && isCluster,
+	});
+	// Any member can answer at a cluster's address. A version not read yet counts as too old, and so does one whose latest
+	// read failed, which React Query still has the old answer for.
+	const streams = isDirect
+		&& registration.isSuccess && supportsStreamedPackage(registration.data.version)
+		&& (!isCluster || (cluster.isSuccess && everyMemberRuns(cluster.data.instances ?? [], supportsStreamedPackage)));
 
 	const [includeNodeModules, setIncludeNodeModules] = useState(false);
+	const isRunning = useRef(false);
+	const [, renderAgain] = useReducer((renders: number) => renders + 1, 0);
 
 	// Measured from the cached `get_components` tree, so it costs no request and is ready
 	// before the user commits to packaging.
@@ -50,7 +64,7 @@ export function DownloadApplicationModal() {
 		() => measureProjectPackage(rootEntries, openedEntry?.project),
 		[rootEntries, openedEntry?.project],
 	);
-	const caution = packageCaution(measured, includeNodeModules);
+	const caution = packageCaution(measured, includeNodeModules, streams);
 
 	const includeNodeModulesChanged = useCallback((e: ChangeEvent<HTMLInputElement>) => {
 		setIncludeNodeModules(e.target.checked);
@@ -60,54 +74,73 @@ export function DownloadApplicationModal() {
 		setWatchedValue('ShowDownloadApplicationModal', false);
 		attemptToRestoreFocus(trigger);
 	}, [trigger]);
-	const onClickYes = useCallback((e: MouseEvent) => {
+
+	const onClickYes = async (e: MouseEvent) => {
 		e.preventDefault();
-		if (!openedEntry) {
+		// isPending disables the button only a timer later.
+		if (!openedEntry || isRunning.current) {
 			return;
 		}
+		// Another tab can end the direct connection while this dialog is open, and the other route may need the warning.
+		const direct = connectsDirectly();
+		if (streams && !direct && packageCaution(measured, includeNodeModules)) {
+			renderAgain();
+			return;
+		}
+		isRunning.current = true;
+		const { project } = openedEntry;
 		closeModal();
-		const toastId = toast.loading('Packaging...');
-		packageComponent(
-			{
-				packageName: openedEntry.package,
-				project: openedEntry.project,
+		const cancellation = new AbortController();
+		const toastId = toast.loading('Packaging...', {
+			action: {
+				label: 'Cancel',
+				onClick: (event) => {
+					// Otherwise sonner closes the toast, and the message that replaces it goes too.
+					event.preventDefault();
+					cancellation.abort();
+				},
+			},
+		});
+		const settled = { id: toastId, action: undefined };
+		const signOuts = authStore.getSignOutMark(entityId);
+		const stopListening = authStore.onExplorerAuthInvalidated(entityId, () => cancellation.abort());
+		// Asked before anything names the project, since someone else may be signed in by then.
+		const cancelled = () => {
+			if (authStore.getSignOutMark(entityId) !== signOuts) {
+				toast.info('Download cancelled: this connection was signed out.', settled);
+				return true;
+			}
+			if (cancellation.signal.aborted) {
+				toast.info('Download cancelled.', settled);
+				return true;
+			}
+			return false;
+		};
+		try {
+			const archive = await downloadApplication({
+				project,
 				skipNodeModules: !includeNodeModules,
-				...instanceParams,
-			},
-			{
-				onSuccess: (response) => {
-					// Decoding can fail on its own once the archive is big enough — a payload past
-					// V8's ~512 MB string cap throws here rather than in transport. Without this
-					// the throw escapes into react-query and the "Packaging..." toast spins forever.
-					let file: Blob;
-					try {
-						file = new Blob([decodeArchive(response.payload)], { type: 'application/gzip' });
-					} catch (error) {
-						toast.error(
-							`${openedEntry.project} was packaged, but is too large for the browser to save. `
-								+ `Copy it off the host directly instead.`,
-							{ id: toastId },
-						);
-						console.error('[harper] failed to decode downloaded application archive', error);
-						return;
-					}
-					toast.success('Download ready!', { id: toastId });
-
-					const element = document.createElement('a');
-					element.setAttribute('class', 'invisible absolute top-0');
-					element.href = URL.createObjectURL(file);
-					element.download = `${openedEntry.project}.gz`;
-					document.body.appendChild(element);
-					element.click();
-					document.body.removeChild(element);
-				},
-				onError: (error) => {
-					// Previously unhandled, which left the loading toast spinning with no verdict.
-					toast.error(`Could not package ${openedEntry.project}: ${error.message}`, { id: toastId });
-				},
-			},
-		);
-	}, [openedEntry, packageComponent, includeNodeModules, instanceParams, closeModal]);
+				entityId,
+				proxiedClient: direct ? undefined : instanceClient,
+				signal: cancellation.signal,
+			});
+			if (cancelled()) {
+				return;
+			}
+			toast.success('Download ready!', settled);
+			triggerBlobDownload(archive, `${project}.tar.gz`);
+		} catch (error) {
+			if (cancelled()) {
+				return;
+			}
+			console.error('[harper] failed to download application', error);
+			toast.error(`Could not download ${project}: ${describeError(error).message}`, settled);
+		} finally {
+			stopListening();
+			isRunning.current = false;
+			reset();
+		}
+	};
 
 	return (
 		<Dialog onOpenChange={closeModal} open={isModalOpen}>
@@ -151,8 +184,11 @@ export function DownloadApplicationModal() {
 								</p>
 							)}
 							<p>
-								Studio has to hold the whole archive in browser memory before it can be saved, so the tab may run out of
-								memory and crash partway through.
+								{streams
+									? 'Safari and private windows hold the whole archive in memory before it can be saved, so the tab may run '
+										+ 'out of memory and crash partway through.'
+									: 'Studio has to hold the whole archive in browser memory before it can be saved, so the tab may run out of '
+										+ 'memory and crash partway through.'}
 							</p>
 							<p>
 								Copying the application off the host directly — <code>scp</code>, or the Harper CLI — is more reliable
@@ -185,7 +221,7 @@ export function DownloadApplicationModal() {
 						autoFocus={true}
 						onClick={onClickYes}
 					>
-						<DownloadIcon /> {caution && !isPending && !isSuccess ? 'Download anyway' : actionStatus}
+						<DownloadIcon /> {caution && !isPending ? 'Download anyway' : actionStatus}
 						{isPending ? '...' : ''}
 					</Button>
 				</div>

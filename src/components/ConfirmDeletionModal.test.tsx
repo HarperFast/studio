@@ -53,6 +53,28 @@ describe(ConfirmDeletionModal, () => {
 		expect(dataLossWarning()).toBeNull();
 	});
 
+	it('shows what blocks the deletion in place of the warning and the prompt, and cannot be confirmed', () => {
+		const deletionConfirmed = vi.fn();
+		const { rerender } = renderModal({
+			requireTypedName: true,
+			deletionConfirmed,
+			confirmBlockedBy: <p>Stop it first</p>,
+		});
+		const terminate = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Terminate' });
+
+		expect(screen.getByText('Stop it first')).toBeTruthy();
+		expect(dataLossWarning()).toBeNull();
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(terminate().disabled).toBe(true);
+		fireEvent.click(terminate());
+		expect(deletionConfirmed).not.toHaveBeenCalled();
+
+		rerender(modal({ requireTypedName: true, deletionConfirmed }));
+		expect(screen.queryByText('Stop it first')).toBeNull();
+		fireEvent.change(screen.getByRole('textbox'), { target: { value: 'prod-east' } });
+		expect(terminate().disabled).toBe(false);
+	});
+
 	describe('when the name must be typed', () => {
 		const terminateButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Terminate' });
 		const typeName = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } });

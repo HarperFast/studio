@@ -1,7 +1,12 @@
-import { QueryClient } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import type { InstanceClientIdConfig } from '@/config/instanceClientConfig';
+import { authStore } from '@/features/auth/store/authStore';
+import { isCancelledError, QueryClient, QueryObserver } from '@tanstack/react-query';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+	fetchSchemaRelationships,
 	getSchemaRelationshipsQueryOptions,
+	getSchemaTableFilesQueryOptions,
+	invalidateComponentSchemas,
 	parseSchemaRelationships,
 	parseSchemaTableFiles,
 } from './schemaRelationships';
@@ -171,5 +176,189 @@ describe('parseSchemaTableFiles', () => {
 		expect(Object.hasOwn(map, '__proto__')).toBe(true);
 		expect(Object.hasOwn(map['__proto__'], 'constructor')).toBe(true);
 		expect(({} as Record<string, unknown>).constructor).toBe(Object);
+	});
+});
+
+describe('invalidateComponentSchemas', () => {
+	const reviewSchema = `type Review @table {
+	id: ID @primaryKey
+	productId: ID @indexed
+	product: Product @relationship(from: "productId")
+}
+`;
+
+	function instanceServing(files: Record<string, string>) {
+		const reads: { held?: Promise<void> } = {};
+		const post = vi.fn(async (_url: string, body: { operation: string; file?: string }) => {
+			if (body.operation === 'get_components') {
+				const entries = Object.keys(files).map((name) => ({ name }));
+				return { data: { name: 'components', entries: [{ name: 'shop', entries }] } };
+			}
+			const message = files[body.file!];
+			await reads.held;
+			return { data: { message } };
+		});
+		const params = { entityId: 'instance-1', instanceClient: { post } } as unknown as InstanceClientIdConfig;
+		return { reads, params };
+	}
+
+	const unsubscribes: Array<() => void> = [];
+	afterEach(() => {
+		unsubscribes.splice(0).forEach((unsubscribe) => unsubscribe());
+	});
+
+	function browse(queryClient: QueryClient, params: InstanceClientIdConfig) {
+		const relationships = new QueryObserver(queryClient, getSchemaRelationshipsQueryOptions(params));
+		const tableFiles = new QueryObserver(queryClient, getSchemaTableFilesQueryOptions(params));
+		unsubscribes.push(relationships.subscribe(() => {}), tableFiles.subscribe(() => {}));
+		return {
+			relationships: () => relationships.getCurrentResult().data,
+			tableFiles: () => tableFiles.getCurrentResult().data,
+		};
+	}
+
+	it('rebuilds both maps from the files as they are after a save, which invalidating a map alone does not', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { params } = instanceServing(files);
+		const queryClient = new QueryClient();
+		const maps = browse(queryClient, params);
+		await vi.waitFor(() => expect(maps.relationships()?.data.Product).toBeDefined());
+		await vi.waitFor(() => expect(maps.tableFiles()?.data.Product).toBeDefined());
+
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		await queryClient.invalidateQueries({ queryKey: ['instance-1', 'schema-relationships'] });
+		await queryClient.invalidateQueries({ queryKey: ['instance-1', 'schema-table-files'] });
+		expect(maps.relationships()?.data.Review).toBeUndefined();
+		expect(maps.tableFiles()?.data.Review).toBeUndefined();
+
+		await invalidateComponentSchemas(queryClient);
+
+		expect(maps.relationships()?.data.Review).toEqual([
+			{ attribute: 'product', relatedTableName: 'Product', isToMany: false, from: 'productId', to: undefined },
+		]);
+		expect(maps.tableFiles()?.data.Review).toEqual([{ project: 'shop', file: 'schema.graphql' }]);
+	});
+
+	it('drops a read sent before the change instead of letting it land as current', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { reads, params } = instanceServing(files);
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const maps = browse(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		const invalidated = invalidateComponentSchemas(queryClient);
+		answerReads();
+		await invalidated;
+
+		expect(maps.relationships()?.data.Review).toBeDefined();
+		expect(maps.tableFiles()?.data.Review).toBeDefined();
+	});
+
+	it('reads again for a caller outside a query whose read a change cancelled', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { reads, params } = instanceServing(files);
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		await invalidateComponentSchemas(queryClient);
+		answerReads();
+
+		expect((await exported).data.Review).toBeDefined();
+	});
+
+	it('keeps reading through changes that overlap the read it asked again, such as an upload of several schemas', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { reads, params } = instanceServing(files);
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		for (const sent of [4, 6]) {
+			await invalidateComponentSchemas(queryClient);
+			await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(sent));
+		}
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		await invalidateComponentSchemas(queryClient);
+		answerReads();
+
+		expect((await exported).data.Review).toBeDefined();
+	});
+
+	it('reads again when a change answers it with the map it reverts to, from before the change', async () => {
+		const files = { 'schema.graphql': anvilsSchema };
+		const { reads, params } = instanceServing(files);
+		const queryClient = new QueryClient();
+		await fetchSchemaRelationships(queryClient, params);
+		await queryClient.invalidateQueries({ queryKey: ['instance-1'] });
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(4));
+
+		files['schema.graphql'] = anvilsSchema + reviewSchema;
+		await invalidateComponentSchemas(queryClient);
+		answerReads();
+
+		expect((await exported).data.Review).toBeDefined();
+	});
+
+	it('does not read again once the session ended, though a change cancelled the read', async () => {
+		const { reads, params } = instanceServing({ 'schema.graphql': anvilsSchema });
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		const changed = invalidateComponentSchemas(queryClient);
+		authStore.signOutAllLocally();
+		await changed;
+		answerReads();
+
+		await expect(exported).rejects.toThrow('The session ended before the schemas were read.');
+		expect(params.instanceClient.post).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not read again when a sign-out clears the cache, which changed no schema', async () => {
+		const { reads, params } = instanceServing({ 'schema.graphql': anvilsSchema });
+		let answerReads!: () => void;
+		reads.held = new Promise((resolve) => (answerReads = resolve));
+		const queryClient = new QueryClient();
+		const exported = fetchSchemaRelationships(queryClient, params);
+		await vi.waitFor(() => expect(params.instanceClient.post).toHaveBeenCalledTimes(2));
+
+		queryClient.clear();
+		answerReads();
+
+		await expect(exported.catch(isCancelledError)).resolves.toBe(true);
+		expect(params.instanceClient.post).toHaveBeenCalledTimes(2);
+		expect(queryClient.getQueryCache().getAll()).toEqual([]);
+	});
+
+	it("marks every instance's and cluster's schemas stale, since a replicated write changes each member's files, and nothing else", async () => {
+		const queryClient = new QueryClient();
+		for (const entity of ['cluster-1', 'member-1']) {
+			for (const name of ['component-schemas', 'schema-relationships', 'schema-table-files', 'get_components']) {
+				queryClient.setQueryData([entity, name], {});
+			}
+		}
+
+		await invalidateComponentSchemas(queryClient);
+
+		for (const entity of ['cluster-1', 'member-1']) {
+			for (const name of ['component-schemas', 'schema-relationships', 'schema-table-files']) {
+				expect(queryClient.getQueryState([entity, name])?.isInvalidated).toBe(true);
+			}
+			expect(queryClient.getQueryState([entity, 'get_components'])?.isInvalidated).toBe(false);
+		}
 	});
 });

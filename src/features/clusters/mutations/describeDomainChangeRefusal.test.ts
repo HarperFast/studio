@@ -55,11 +55,8 @@ describe('describeClusterNotChangeable', () => {
 		});
 	});
 
-	it('refuses while an instance has failed, and says only support can clear it', () => {
-		expect(describeClusterNotChangeable(clusterWith({ instances: [instance('FAILED')] }))).toEqual({
-			message: expect.stringContaining('node-1.example.com has failed'),
-			needsSupport: true,
-		});
+	it('lets a change through with a failed instance, since sending the list again repairs it', () => {
+		expect(describeClusterNotChangeable(clusterWith({ instances: [instance('FAILED')] }))).toBeUndefined();
 	});
 
 	it('leaves a status it does not know to central manager', () => {

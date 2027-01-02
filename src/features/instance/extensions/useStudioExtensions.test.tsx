@@ -1,5 +1,9 @@
 /** @vitest-environment jsdom */
-import { useStudioConfiguration, useVisibleExtensionPages } from '@/features/instance/extensions/useStudioExtensions';
+import {
+	useApplicationExtensionPages,
+	useStudioConfiguration,
+	useVisibleExtensionPages,
+} from '@/features/instance/extensions/useStudioExtensions';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -148,31 +152,79 @@ describe('useVisibleExtensionPages', () => {
 	});
 });
 
-const PROTOTYPE_MODULES = {
-	data: '@/features/instance/extensions/prototype/demoDataSource',
-	extensions: '@/features/instance/extensions/prototype/demoExtensions',
-	state: '@/features/instance/extensions/prototype/prototypeState',
-};
+describe('useApplicationExtensionPages', () => {
+	const declared = (component: string, id: string, extra: Record<string, unknown> = {}) => ({
+		component,
+		id,
+		name: id,
+		placement: 'tab',
+		...extra,
+	});
+
+	it("lists an app's own pages first, then each plugin's, in both placements, and no other app's", async () => {
+		harper.pages = [
+			declared('shop.redirector', 'rules', { application: 'shop', plugins: ['redirector'], placement: 'config' }),
+			declared('shop-admin', 'orders', { application: 'shop-admin' }),
+			declared('shop.cache', 'purges', { application: 'shop', plugins: ['cache'] }),
+			declared('shop', 'catalog', { application: 'shop' }),
+			declared('shop.cache', 'hits', { application: 'shop', plugins: ['cache'] }),
+			declared('blog.cache', 'purges', { application: 'blog', plugins: ['cache'] }),
+		];
+		const { result } = renderWithQueries(() => useApplicationExtensionPages('shop'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current.map((page) => page.key)).toEqual([
+			'shop.catalog',
+			'shop.cache.purges',
+			'shop.cache.hits',
+			'shop.redirector.rules',
+		]);
+	});
+
+	it("reads a page without an application, from a Harper before plugin pages, as its component's", async () => {
+		harper.pages = [declared('shop', 'catalog'), declared('shop.cache', 'hits')];
+		const { result } = renderWithQueries(() => useApplicationExtensionPages('shop'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current.map((page) => page.key)).toEqual(['shop.catalog']);
+	});
+
+	it("keeps a page the viewer's role can't open, judged so", async () => {
+		harper.pages = [declared('shop', 'catalog', { application: 'shop', access: { operations: ['sql'] } })];
+		const { result } = renderWithQueries(() => useApplicationExtensionPages('shop'));
+		await waitFor(() => expect(result.current).not.toEqual([]));
+		expect(result.current[0].verdict.allowed).toBe(false);
+	});
+
+	it('lists nothing when no app is open', async () => {
+		harper.pages = [declared('shop', 'catalog', { application: 'shop' })];
+		const { result } = renderWithQueries(() => ({
+			none: useApplicationExtensionPages(undefined),
+			shop: useApplicationExtensionPages('shop'),
+		}));
+		await waitFor(() => expect(result.current.shop).not.toEqual([]));
+		expect(result.current.none).toEqual([]);
+	});
+});
 
 describe('the dev prototype', () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
-		for (const module of Object.values(PROTOTYPE_MODULES)) {
-			vi.doUnmock(module);
-		}
+		vi.doUnmock('@/features/instance/extensions/prototype/demoDataSource');
+		vi.doUnmock('@/features/instance/extensions/prototype/demoExtensions');
+		vi.doUnmock('@/features/instance/extensions/prototype/prototypeState');
 	});
 
 	// A fresh copy of the hooks, evaluated as the given build would: the prototype is chosen at module load.
 	async function prototypeModulesLoadedWhen(dev: boolean) {
 		const loaded: string[] = [];
+		const recordLoad = (name: string) => (importOriginal: () => Promise<unknown>) => {
+			loaded.push(name);
+			return importOriginal();
+		};
 		vi.stubEnv('DEV', dev);
 		vi.resetModules();
-		for (const [name, module] of Object.entries(PROTOTYPE_MODULES)) {
-			vi.doMock(module, (importOriginal) => {
-				loaded.push(name);
-				return importOriginal();
-			});
-		}
+		vi.doMock('@/features/instance/extensions/prototype/demoDataSource', recordLoad('data'));
+		vi.doMock('@/features/instance/extensions/prototype/demoExtensions', recordLoad('extensions'));
+		vi.doMock('@/features/instance/extensions/prototype/prototypeState', recordLoad('state'));
 		await import('@/features/instance/extensions/useStudioExtensions');
 		return loaded.sort();
 	}

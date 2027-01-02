@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+	BUCKET_SIZES,
 	DEFAULT_PRESET_ID,
 	DEFAULT_REFRESH_MS,
 	formatBucketLabel,
 	getPreset,
 	PANEL_POINT_TARGET,
 	REFRESH_OPTIONS,
+	renderBucketMs,
+	RESOLUTION_POINT_LIMITS,
+	resolveBucketMs,
 	targetBucketMs,
 	TIME_PRESETS,
 	type TimePresetId,
 } from './timePresets';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
 
 describe('timePresets', () => {
 	it('exposes all five preset ids in stable order', () => {
@@ -61,18 +69,54 @@ describe('timePresets', () => {
 		}
 	});
 
-	it('expanded buckets are finer than (or equal to) panel buckets', () => {
+	it('offers these resolutions per range, finest first', () => {
+		// Locked as a table so a change to BUCKET_SIZES or the point limits shows
+		// up here as the choices an operator actually sees.
+		const offered = Object.fromEntries(TIME_PRESETS.map((p) => [p.id, p.resolutions]));
+		expect(offered).toEqual({
+			'1h': [MIN, 2 * MIN],
+			'6h': [MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN],
+			'24h': [2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, HOUR],
+			'7d': [15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR],
+			'30d': [HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 12 * HOUR, DAY],
+		});
+	});
+
+	it('every resolution draws within the point limits and the default is one of them', () => {
 		for (const p of TIME_PRESETS) {
-			expect(p.expandedBucketMs, p.id).toBeLessThanOrEqual(p.bucketMs);
-			expect(p.expandedBucketMs, p.id).toBeGreaterThan(0);
+			expect(p.resolutions, p.id).toContain(p.bucketMs);
+			for (const ms of p.resolutions) {
+				const points = p.durationMs / ms;
+				expect(points, `${p.id} by ${ms}`).toBeGreaterThanOrEqual(RESOLUTION_POINT_LIMITS.min);
+				expect(points, `${p.id} by ${ms}`).toBeLessThanOrEqual(RESOLUTION_POINT_LIMITS.max);
+			}
 		}
 	});
 
-	it('targetBucketMs reads the expanded column when asked', () => {
-		for (const p of TIME_PRESETS) {
-			expect(targetBucketMs(p.durationMs, { expanded: true }), p.id).toBe(p.expandedBucketMs);
-			expect(targetBucketMs(p.durationMs, { expanded: false }), p.id).toBe(p.bucketMs);
+	it('every bucket size is whole minutes and divides a day, so epoch buckets nest', () => {
+		// Harper aligns buckets to the epoch; a size that divides a day keeps
+		// every size's boundaries on the same grid, and nothing finer than its
+		// 60 s aggregate period exists to fetch.
+		for (const ms of BUCKET_SIZES) {
+			expect(ms % MIN, String(ms)).toBe(0);
+			expect(DAY % ms, String(ms)).toBe(0);
 		}
+	});
+
+	it('resolveBucketMs keeps an offered pick and falls back to the default otherwise', () => {
+		expect(resolveBucketMs('7d', 15 * MIN)).toBe(15 * MIN);
+		expect(resolveBucketMs('7d', 0)).toBe(HOUR);
+		expect(resolveBucketMs('7d', undefined)).toBe(HOUR);
+		// 1 minute is a 1h choice, not a 7d one (10 080 points).
+		expect(resolveBucketMs('7d', MIN)).toBe(HOUR);
+	});
+
+	it("renderBucketMs prefers the window's own bucket over the default for its length", () => {
+		const w = { startTime: 0, endTime: 7 * DAY };
+		expect(renderBucketMs(w)).toBe(HOUR);
+		expect(renderBucketMs({ ...w, bucketMs: 15 * MIN })).toBe(15 * MIN);
+		expect(renderBucketMs({ ...w, bucketMs: 0 })).toBe(HOUR);
+		expect(renderBucketMs({ ...w, bucketMs: Number.NaN })).toBe(HOUR);
 	});
 
 	it('targetBucketMs agrees with the table it is derived from', () => {
@@ -130,13 +174,13 @@ describe('formatBucketLabel', () => {
 		expect(formatBucketLabel(10 * 60_000)).toBe('10 minutes');
 		expect(formatBucketLabel(60 * 60_000)).toBe('1 hour');
 		expect(formatBucketLabel(4 * 60 * 60_000)).toBe('4 hours');
+		expect(formatBucketLabel(DAY)).toBe('1 day');
 	});
 
-	it('renders every shipped preset bucket as a clean minute/hour phrase', () => {
-		// No preset should surface a raw-ms fallback in the picker.
-		for (const p of TIME_PRESETS) {
-			expect(formatBucketLabel(p.bucketMs), p.id).toMatch(/^\d+ (minute|hour)s?$/);
-			expect(formatBucketLabel(p.expandedBucketMs), `${p.id} expanded`).toMatch(/^\d+ (minute|hour)s?$/);
+	it('renders every bucket size as a clean minute/hour/day phrase', () => {
+		// No choice should surface a raw-ms fallback in the picker.
+		for (const ms of BUCKET_SIZES) {
+			expect(formatBucketLabel(ms), String(ms)).toMatch(/^\d+ (minute|hour|day)s?$/);
 		}
 	});
 

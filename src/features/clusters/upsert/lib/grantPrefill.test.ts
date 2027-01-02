@@ -32,6 +32,19 @@ describe('prefillFromGrant', () => {
 		});
 	});
 
+	it('gives an organization region one unit when the shape records none, as central-manager stores one', () => {
+		expect(
+			prefill([{ planId: LEVEL_1.id, regionId: 'us-1' }, { planId: LEVEL_1.id, regionId: 'oreg-1' }, {
+				planId: LEVEL_1.id,
+				regionId: 'oreg-2',
+				quantity: 3,
+			}])?.regionPlans,
+		).toEqual([{ regionId: 'us-1' }, { regionId: 'oreg-1', quantity: 1 }, {
+			regionId: 'oreg-2',
+			quantity: 3,
+		}]);
+	});
+
 	// The pickers show one plan; a shape carrying two is reported rather than silently reduced.
 	it("shows only the first plan's regions and reports the other plan", () => {
 		const result = prefill(shape([LEVEL_1.id, 'us-1'], [DEDICATED.id, 'us-ded']));

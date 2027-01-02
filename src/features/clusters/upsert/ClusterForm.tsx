@@ -4,11 +4,13 @@ import { Button } from '@/components/ui/button';
 import { Form } from '@/components/ui/form/Form';
 import { isFailed } from '@/components/ui/utils/badgeStatus';
 import { defaultOperationsApiPort } from '@/config/constants';
+import { getClusterInfoQueryOptions } from '@/features/cluster/queries/getClusterInfoQuery';
 import {
 	defaultsRecordLocksOn,
 	RECORD_LOCKS_MIN_VERSION,
 	supportsRecordLocks,
 } from '@/features/cluster/recordLocks/recordLocksState';
+import { batchSizeField } from '@/features/cluster/updateBatchSize';
 import { useCreateNewClusterMutation } from '@/features/clusters/hooks/useCreateNewCluster';
 import { useEditClusterMutation } from '@/features/clusters/hooks/useUpdateCluster';
 import { canKeepCompedPlan, onDate, paidPlanStartsAt } from '@/features/clusters/lib/grantExpiry';
@@ -23,9 +25,16 @@ import { needsBillingStep } from '@/features/clusters/upsert/lib/needsBillingSte
 import { getOrganization } from '@/features/organization/queries/getOrganizationQuery';
 import { useIsOrganizationAdmin } from '@/hooks/usePermissions';
 import { SchemaPlan, SchemaRegion } from '@/integrations/api/api.gen';
-import { ClusterGrant, ClusterUpsertRegionPlan, Organization, OrganizationRegion } from '@/integrations/api/api.patch';
+import {
+	ClusterGrant,
+	ClusterGrantOffer,
+	ClusterUpsertRegionPlan,
+	Organization,
+	OrganizationRegion,
+} from '@/integrations/api/api.patch';
 import { isUnrestrictedOrgType, onContractedTerms } from '@/integrations/api/orgType';
 import { sortByField } from '@/lib/arrays/sort/byField';
+import { offerAsGrant } from '@/lib/grantOffer';
 import { groupThenKeyBy } from '@/lib/groupThenKeyBy';
 import { pluralize } from '@/lib/pluralize';
 import { collapseKebabsToMaxLength } from '@/lib/string/collapseKebabsToMaxLength';
@@ -48,6 +57,7 @@ import { calculateInstanceFQDN } from './lib/calculateInstanceFQDN';
 import { ClusterDeployment, deploymentTypeOf, movesDeployment } from './lib/clusterDeployment';
 import { describeRegionSwap, RegionCohort } from './lib/describeRegionSwap';
 import { PartialUpgrade } from './lib/detectPartialUpgrade';
+import { findRegionWithRoom } from './lib/findRegionWithRoom';
 import { pickDefaultDeploymentPerformanceAndRegionPlans } from './lib/pickDefaultDeploymentPerformanceAndRegionPlans';
 import {
 	buildRegionLookup,
@@ -83,12 +93,15 @@ interface ClusterFormProps {
 	/** Custom regions the server already has on this cluster; a member keeps these but adds none. */
 	lockedOrganizationRegionIds: string[];
 	partialUpgrade: PartialUpgrade | null;
+	maxBatchSize?: number;
 	planTypes: SchemaPlan[];
 	recordLocksOn?: boolean;
 	regionLocationsColocated: SchemaRegion[];
 	regionLocationsDedicated: SchemaRegion[];
 	/** The cluster's current plan freezes its region set (see central-manager's plan.js). */
 	regionSetFrozen?: boolean;
+	/** A fresh create, not a draft, voucher or retried cluster. */
+	regionDefaultedByForm?: boolean;
 	/** What the cluster runs today — kept selectable even when its tier is otherwise not offered. */
 	currentPlanId?: string;
 	/** Lowest planLevel central-manager accepts for this cluster; unset when creating or self-hosted. */
@@ -103,6 +116,7 @@ interface ClusterFormProps {
 	keepPlanRequested?: boolean;
 	/** Keeping a plan requires these unchanged. */
 	currentInstances?: UpsertClusterSchemaType['instances'];
+	grantOffer?: ClusterGrantOffer | null;
 }
 
 export function ClusterForm({
@@ -120,11 +134,13 @@ export function ClusterForm({
 	canDefineCustomRegions,
 	lockedOrganizationRegionIds,
 	partialUpgrade,
+	maxBatchSize = 1,
 	planTypes,
 	recordLocksOn = false,
 	regionLocationsColocated,
 	regionLocationsDedicated,
 	regionSetFrozen,
+	regionDefaultedByForm = false,
 	currentPlanId,
 	planLevelFloor,
 	currentGrant,
@@ -134,6 +150,7 @@ export function ClusterForm({
 	startOffOnBilling,
 	keepPlanRequested = false,
 	currentInstances = [],
+	grantOffer = null,
 }: ClusterFormProps) {
 	const navigate = useNavigate();
 	const router = useRouter();
@@ -186,6 +203,13 @@ export function ClusterForm({
 
 	// The resolver is built before the form whose plan it checks, so it reads the room from a ref.
 	const planRoomRef = useRef<PlanRoom | undefined>(undefined);
+	// Only the region the form chose itself moves to one with room: a pick by the user, a draft or a
+	// voucher keeps its "no room" error instead of changing under them.
+	const formPlacedRegionId = useRef(regionDefaultedByForm ? defaultValues.regionPlans[0]?.regionId : undefined);
+	const roomCheckedPlanId = useRef<string | undefined>(undefined);
+	const onRegionPicked = useCallback(() => {
+		formPlacedRegionId.current = undefined;
+	}, []);
 
 	const refineZod = useCallback((data: UpsertClusterSchemaType, ctx: z.RefinementCtx) => {
 		const names = new Set();
@@ -194,6 +218,10 @@ export function ClusterForm({
 		const isSelfManaged = deploymentType === 'self-hosted';
 		// A version edit submits neither regions nor instances, so a stale draft cannot block it.
 		if (mode === 'version') {
+			// Another field (immediate restart, batch size) can dirty the form before a version is picked.
+			if (!data.version) {
+				ctx.addIssue({ code: 'custom', path: ['version'], message: 'Choose a Harper version.' });
+			}
 			// The picker disables these, but one picked before the live read showed record locks on stays picked.
 			if (recordLocksOn && data.version && !supportsRecordLocks(data.version)) {
 				ctx.addIssue({
@@ -405,7 +433,8 @@ export function ClusterForm({
 	});
 
 	useEffect(function revalidateVersionWhenRecordLocksChange() {
-		if (mode === 'version') {
+		// With no version picked there is nothing to recheck, and a trigger would flag the untouched picker as required.
+		if (mode === 'version' && form.getValues('version')) {
 			void form.trigger('version');
 		}
 	}, [form, mode, recordLocksOn]);
@@ -507,9 +536,13 @@ export function ClusterForm({
 			}
 			if (!values.regionPlans.length) {
 				pickDefaultDeploymentPerformanceAndRegionPlans(form, planTypes, regionLocations);
+				if (!clusterId) {
+					formPlacedRegionId.current = form.getValues('regionPlans.0.regionId');
+					roomCheckedPlanId.current = undefined;
+				}
 			}
 		}
-	}, [form, planTypes, regionLocations, selectedDeploymentType]);
+	}, [clusterId, form, planTypes, regionLocations, selectedDeploymentType]);
 
 	const calculatedNames = useMemo(() => {
 		const suggestedAbbreviatedName = collapseKebabsToMaxLength(
@@ -530,19 +563,26 @@ export function ClusterForm({
 	]);
 
 	// A scoped grant is the request: its plan and regions fill the form and the pickers lock, since
-	// central-manager refuses a claim that does not match the grant exactly. Create only — an
-	// existing cluster's grant is already bound.
+	// central-manager refuses a claim that does not match the grant exactly. Creating, that is one of the
+	// organization's unclaimed grants; scaling, the comp Harper staff created for this cluster, if any.
+	const availableGrants = useMemo(
+		() => (clusterId ? (grantOffer ? [offerAsGrant(grantOffer)] : []) : organization?.unboundGrants ?? []),
+		[clusterId, grantOffer, organization?.unboundGrants],
+	);
 	const selectedGrantId = form.watch('grantId');
 	const selectedGrant = useMemo(
-		() => organization?.unboundGrants?.find((grant) => grant.id === selectedGrantId) ?? null,
-		[organization?.unboundGrants, selectedGrantId],
+		() => availableGrants.find((grant) => grant.id === selectedGrantId) ?? null,
+		[availableGrants, selectedGrantId],
 	);
-	const grantPrefill = useMemo(
-		() => (clusterId
-			? null
-			: prefillFromGrant(selectedGrant, planTypes)),
-		[clusterId, selectedGrant, planTypes],
-	);
+	// A pending comp staff withdrew or replaced since it was picked: drop the id, so the form neither skips billing
+	// for it nor sends it.
+	useEffect(function dropVanishedComp() {
+		if (clusterId && selectedGrantId && !selectedGrant) {
+			form.setValue('grantId', '');
+			toast.info('The pending comp was withdrawn or replaced. Check the plan and regions before saving.');
+		}
+	}, [clusterId, form, selectedGrantId, selectedGrant]);
+	const grantPrefill = useMemo(() => prefillFromGrant(selectedGrant, planTypes), [selectedGrant, planTypes]);
 	const lockedByGrant = grantPrefill != null;
 	// A trial voucher's allow-lists narrow the pickers: central-manager refuses a claim outside them.
 	const scope = useMemo(() => (clusterId ? null : trialScope(selectedGrant)), [clusterId, selectedGrant]);
@@ -585,7 +625,10 @@ export function ClusterForm({
 		if (!grantPrefill) { return; }
 		form.setValue('deploymentDescription', grantPrefill.deploymentDescription);
 		form.setValue('performanceDescription', grantPrefill.performanceDescription);
-		if (grantPrefill.regionPlans.length) { form.setValue('regionPlans', grantPrefill.regionPlans); }
+		if (grantPrefill.regionPlans.length) {
+			form.setValue('regionPlans', grantPrefill.regionPlans);
+			formPlacedRegionId.current = undefined;
+		}
 		const { instanceCount } = grantPrefill;
 		const instances = form.getValues('instances');
 		if (instanceCount != null && instances.length !== instanceCount) {
@@ -628,7 +671,13 @@ export function ClusterForm({
 		}
 	}, [form, planRoom]);
 
-	useEffect(function autoSelectRegionBasedOnAllowedRegionIds() {
+	// A remap writes the row in place, so the array alone would not re-run the effect below.
+	const firstSelectedRegionId = selectedRegionPlans[0]?.regionId;
+	useEffect(function autoSelectAllowedRegionWithRoom() {
+		// Read live, not from this render: an effect earlier in this commit may have just placed it.
+		if (form.getValues('regionPlans')[0]?.regionId !== formPlacedRegionId.current) {
+			formPlacedRegionId.current = undefined;
+		}
 		// A frozen region set must reach the server exactly as the cluster already has it. Disabling
 		// the select only stopped the customer changing it — these effects still rewrote the value
 		// underneath, and the mutated set was what got submitted, which the server then refused.
@@ -637,26 +686,60 @@ export function ClusterForm({
 		if (planRoomPending) {
 			return;
 		}
-		if (allowedRegionIds?.length && selectedRegionPlans?.length === 1) {
-			const firstRegionId = selectedRegionPlans[0].regionId;
-			if (!isOrganizationRegionId(firstRegionId) && !allowedRegionIds.includes(firstRegionId)) {
-				const possibleRegions = regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? [];
-				const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
-				const chosenRegionName = regionLookup.get(firstRegionId)?.name;
-				const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
-				const regionToSelect = sameRegion.find(hasRoom) || sameRegion[0]
-					|| possibleRegions.find(r => r.region === 'US' && hasRoom(r)) || possibleRegions.find(hasRoom)
-					|| possibleRegions.find(r => r.region === 'US') || possibleRegions[0];
-				if (regionToSelect) {
-					form.setValue('regionPlans.0.regionId', regionToSelect.id);
-					void form.trigger();
-				}
+		// Another deployment's id: the remap below runs first, and this runs again on its result.
+		if (formPlacedRegionId.current && !regionLookup.has(formPlacedRegionId.current)) {
+			return;
+		}
+		// A default placed earlier in this commit is not in this render yet; the next run sees it.
+		if (!selectedRegionPlans?.length) {
+			return;
+		}
+		// Only a plan's first answer moves it, even one that lands while it cannot: a later run must not
+		// swap the region, and its price, under the user.
+		const firstRoomAnswer = !!planRoom && roomCheckedPlanId.current !== planRoom.planId;
+		if (planRoom) {
+			roomCheckedPlanId.current = planRoom.planId;
+		}
+		if (selectedRegionPlans?.length !== 1) {
+			return;
+		}
+		const firstRegionId = firstSelectedRegionId ?? '';
+		if (isOrganizationRegionId(firstRegionId)) {
+			return;
+		}
+		const formPlaced = formPlacedRegionId.current === firstRegionId;
+		const notAllowed = !!allowedRegionIds?.length && !allowedRegionIds.includes(firstRegionId);
+		const noRoom = formPlaced && firstRoomAnswer && !planRoom.regionIds.has(firstRegionId);
+		if (!notAllowed && !noRoom) {
+			return;
+		}
+		const possibleRegions = allowedRegionIds?.length
+			? regionLocations?.filter(r => allowedRegionIds.includes(r.id)) ?? []
+			: regionLocations ?? [];
+		const hasRoom = (region: SchemaRegion) => !planRoom || planRoom.regionIds.has(region.id);
+		const chosenRegionName = regionLookup.get(firstRegionId)?.name;
+		const sameRegion = possibleRegions.filter(r => r.region === chosenRegionName);
+		const regionToSelect = formPlaced
+			? findRegionWithRoom(possibleRegions, chosenRegionName, hasRoom)
+				|| (notAllowed
+					? sameRegion[0] || possibleRegions.find(r => r.region === 'US') || possibleRegions[0]
+					: undefined)
+			: sameRegion.find(hasRoom) || sameRegion[0]
+				|| possibleRegions.find(r => r.region === 'US' && hasRoom(r)) || possibleRegions.find(hasRoom)
+				|| possibleRegions.find(r => r.region === 'US') || possibleRegions[0];
+		if (regionToSelect) {
+			form.setValue('regionPlans.0.regionId', regionToSelect.id);
+			if (formPlaced) {
+				formPlacedRegionId.current = regionToSelect.id;
 			}
+			// Only the tier swap needs every field checked; a region move must not flag a name not yet typed.
+			void form.trigger(notAllowed ? undefined : 'regionPlans');
 		}
 	}, [
 		allowedRegionIds,
 		selectedPlan,
 		selectedRegionPlans,
+		firstSelectedRegionId,
 		form,
 		regionLookup,
 		regionLocations,
@@ -704,6 +787,9 @@ export function ClusterForm({
 					region.region === previous.name
 				);
 			form.setValue(`regionPlans.${i}.regionId`, replacement?.id ?? '');
+			if (i === 0 && formPlacedRegionId.current === regionId) {
+				formPlacedRegionId.current = replacement?.id;
+			}
 			remapped = true;
 		}
 		if (remapped) {
@@ -792,6 +878,7 @@ export function ClusterForm({
 		skipGtmWait,
 		paidFrom,
 		paidStarted,
+		workflowId,
 	}: {
 		clusterId: string;
 		sourceClusterId: string | undefined;
@@ -801,6 +888,7 @@ export function ClusterForm({
 		skipGtmWait?: boolean;
 		paidFrom?: Date;
 		paidStarted?: boolean;
+		workflowId?: string;
 	}) => {
 		// Only a Try Again create replaces its source. On an edit the source is the edited cluster itself, which an
 		// update that fails straight away already shows as FAILED.
@@ -838,20 +926,25 @@ export function ClusterForm({
 		} else {
 			void navigate({
 				to: `/${organizationId}/${clusterId}/scaling`,
-				search: skipGtmWait ? { immediate: true } : undefined,
+				search: skipGtmWait || workflowId
+					? { ...(skipGtmWait ? { immediate: true } : {}), ...(workflowId ? { workflow: workflowId } : {}) }
+					: undefined,
 			});
 		}
 		form.reset();
-		toast.success(creating ? 'Cluster Created' : 'Cluster Updated', {
+		const title = creating ? 'Cluster Created' : isSelfManaged ? 'Cluster Updated' : 'Cluster Update Started';
+		toast.success(title, {
 			id: toastId,
 			description: isSelfManaged
 				? undefined
 				: creating
 				? 'It is being provisioned now.'
-				: 'The updates are being provisioned now.',
+				: mode === 'version'
+				? 'Instances are upgraded in turn.'
+				: 'Plans and billing change once the update completes.',
 			duration: 5_000,
 		});
-	}, [queryClient, router, navigate, organizationId, form]);
+	}, [queryClient, router, navigate, organizationId, form, mode]);
 
 	const executeChangesToCluster = useCallback(async () => {
 		if (submitInFlight.current) { return; }
@@ -880,7 +973,7 @@ export function ClusterForm({
 		const isSelfManaged = deploymentType === 'self-hosted';
 		// A comp is claimed with its shape, not with what the pickers show: the server admits the claim
 		// only when the pairs match exactly, and the pickers can carry one plan where a shape may carry two.
-		const shape = !clusterId ? selectedGrant?.shape ?? [] : [];
+		const shape = selectedGrant?.shape ?? [];
 		if (!plan && !shape.length && mode !== 'version') {
 			submitInFlight.current = false;
 			toast.error('The selected performance tier is no longer available. Please choose another.');
@@ -931,8 +1024,22 @@ export function ClusterForm({
 			const skipGtmWait = mode === 'version' ? formData.skipGtmWait : undefined;
 			submitEditClusterData(
 				mode === 'version'
-					? { id: clusterId, version: formData.version, skipGtmWait }
-					: { id: clusterId, regionPlans: plans, ...(keepPlanFrom ? { continueAsPaid: true as const } : {}) },
+					? {
+						id: clusterId,
+						version: formData.version,
+						skipGtmWait,
+						...batchSizeField(Math.min(formData.batchSize ?? 1, maxBatchSize)),
+					}
+					: {
+						id: clusterId,
+						regionPlans: plans,
+						// central-manager takes a grant id with the plans and nothing else.
+						...(selectedGrant
+							? { grantId: selectedGrant.id }
+							: keepPlanFrom
+							? { continueAsPaid: true as const }
+							: {}),
+					},
 				{
 					onSuccess: (data) =>
 						onClusterSavedCallback({
@@ -942,10 +1049,17 @@ export function ClusterForm({
 							creating: false,
 							toastId,
 							skipGtmWait,
-							paidFrom: keepPlanFrom,
+							paidFrom: selectedGrant ? undefined : keepPlanFrom,
 							paidStarted: data.continueAsPaid?.converted,
+							workflowId: data.workflowId,
 						}),
-					onError: clearToast,
+					onError: () => {
+						clearToast();
+						// A pending comp staff withdrew or replaced since leaves the picker rather than being offered again.
+						if (selectedGrant) {
+							void queryClient.invalidateQueries({ queryKey: getClusterInfoQueryOptions(clusterId).queryKey });
+						}
+					},
 					onSettled: release,
 				},
 			);
@@ -992,10 +1106,12 @@ export function ClusterForm({
 	}, [
 		calculatedNames.suggestedAbbreviatedName,
 		clusterId,
+		queryClient,
 		selectedGrant,
 		deploymentToPerformanceToPlan,
 		form,
 		keepPlanFrom,
+		maxBatchSize,
 		mode,
 		onClusterSavedCallback,
 		onStartSaving,
@@ -1007,12 +1123,19 @@ export function ClusterForm({
 	]);
 
 	const submitClusterDetailsForm = useCallback(() => {
-		if (needsBillingStep({ mode, totalPrice, grantId: form.getValues('grantId'), coveredByGrant })) {
+		// The update sends the comp's own plans, so a comp the pickers cannot show is never sent behind them.
+		if (clusterId && selectedGrant && !grantPrefill) {
+			form.setError('grantId', {
+				message: "This comp's plan can't be shown here. Choose “Don't use a grant”, or ask Harper support.",
+			});
+			return;
+		}
+		if (needsBillingStep({ mode, totalPrice, grantId: selectedGrant?.id, coveredByGrant })) {
 			setConfirmingPaymentDetails(true);
 			return;
 		}
 		return executeChangesToCluster();
-	}, [form, mode, executeChangesToCluster, totalPrice, coveredByGrant]);
+	}, [mode, executeChangesToCluster, totalPrice, coveredByGrant, selectedGrant, clusterId, grantPrefill, form]);
 
 	const onSaveStateForBillingRedirect = useCallback((redirecting: boolean) => {
 		setSavedClusterState(
@@ -1131,6 +1254,7 @@ export function ClusterForm({
 									harperVersions={harperVersions}
 									mode={mode}
 									partialUpgrade={partialUpgrade}
+									maxBatchSize={maxBatchSize}
 									recordLocksOn={recordLocksOn}
 									onRecordLocksUserChange={onRecordLocksUserChange}
 									regionLocations={regionLocations}
@@ -1139,7 +1263,7 @@ export function ClusterForm({
 									regionSetFrozen={regionSetFrozen}
 									currentPlanId={currentPlanId}
 									planLevelFloor={planLevelFloor}
-									unboundGrants={organization?.unboundGrants}
+									unboundGrants={availableGrants}
 									promoCodeOrganizationId={mayRedeemPromoCode ? organizationId : undefined}
 									lockedByGrant={lockedByGrant}
 									deploymentLockedByGrant={deploymentLockedByGrant}
@@ -1151,6 +1275,7 @@ export function ClusterForm({
 									currentDeployment={currentDeployment}
 									currentPlanRetired={!!clusterId && !!currentPlanId && !planTypes.some((p) => p.id === currentPlanId)}
 									planFittingRegionIds={planRoom?.regionIds}
+									onRegionPicked={onRegionPicked}
 									organizationId={organizationId}
 									canUseCustomRegions={canUseCustomRegions}
 									canDefineCustomRegions={canDefineCustomRegions}

@@ -1,11 +1,10 @@
 import { Button } from '@/components/ui/button';
-import { PastRegionCost } from '@/features/cluster/components/CycleCost';
+import { PastRegionCost, topUpSummary } from '@/features/cluster/components/CycleCost';
 import { METERED_ORDER, toMeter, UsageMeter } from '@/features/cluster/components/UsageMeter';
 import { CollapsibleCard, HeaderText } from '@/features/cluster/usage/CollapsibleCard';
 import { CycleCostChart, showsCostChart } from '@/features/cluster/usage/CycleCostChart';
 import { cycleRange } from '@/features/cluster/usage/cycleRange';
 import { isOrganizationRegionId } from '@/features/clusters/upsert/lib/regionLookup';
-import { formatCycleDate } from '@/integrations/api/cluster/getClusterUsage';
 import {
 	type PastCycle,
 	type PastCycleRegion,
@@ -121,11 +120,10 @@ function PastCycleCard(
 }
 
 function PastRegion({ region }: { region: PastCycleRegion }) {
-	const cause = region.overageCause;
-	const meters = METERED_ORDER.filter((key) => key !== 'storageBytes').map((key) => ({
-		...toMeter(key, region.metrics[key as keyof PastCycleRegion['metrics']]),
-		note: cause?.metric === key && cause.ranOutAt ? `ran out ${formatCycleDate(cause.ranOutAt)}` : undefined,
-	}));
+	const meters = METERED_ORDER.filter((key) => key !== 'storageBytes').map((key) =>
+		toMeter(key, region.metrics[key as keyof PastCycleRegion['metrics']])
+	);
+	const extraBlocks = topUpSummary(region, 'in this cycle');
 	return (
 		<div>
 			<h3 className="text-sm font-medium text-foreground">
@@ -136,6 +134,7 @@ function PastRegion({ region }: { region: PastCycleRegion }) {
 					</span>
 				)}
 			</h3>
+			{extraBlocks && <p className="mt-1 text-xs text-muted-foreground">{extraBlocks}</p>}
 			<div className="mt-3 grid grid-cols-1 gap-x-10 gap-y-4 sm:grid-cols-2">
 				{meters.map((meter) => <UsageMeter key={meter.label} {...meter} />)}
 			</div>

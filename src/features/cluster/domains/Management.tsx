@@ -135,7 +135,9 @@ export function DomainsManagement() {
 		}, {
 			onSuccess: () => {
 				void activeQueryClient.invalidateQueries({ queryKey: [cluster.organizationId], refetchType: 'active' });
-				toast.success('Domain(s) bound! Certificates are being generated in the background now.');
+				toast.success(
+					'Domain change started. Instances restart one at a time, and certificates are generated in the background.',
+				);
 				setSelectedDomainIds([]);
 			},
 		});
@@ -147,7 +149,7 @@ export function DomainsManagement() {
 		setDomainIds({ clusterId: cluster.id, organizationId, remove: domainId }, {
 			onSuccess: () => {
 				void activeQueryClient.invalidateQueries({ queryKey: [cluster.organizationId], refetchType: 'active' });
-				toast.success('Domain unbound!');
+				toast.success('Domain unbind started. Instances restart one at a time.');
 			},
 		});
 	}, [activeQueryClient, cluster.id, cluster.organizationId, organizationId, setDomainIds]);

@@ -1,11 +1,6 @@
 import { SchemaCloudInstanceTypes, SchemaRegion } from '@/integrations/api/api.gen';
 import { Cluster, OrganizationRegion } from '@/integrations/api/api.patch';
-
-const ORGANIZATION_REGION_ID_PREFIX = 'oreg-';
-
-export function isOrganizationRegionId(regionId: string | undefined | null): boolean {
-	return typeof regionId === 'string' && regionId.startsWith(ORGANIZATION_REGION_ID_PREFIX);
-}
+export { isOrganizationRegionId } from '@/lib/organizationRegionId';
 
 /** Central-manager's MAX_QUANTITY: the most units one region plan may deploy. */
 export const MAX_REGION_PLAN_QUANTITY = 50;

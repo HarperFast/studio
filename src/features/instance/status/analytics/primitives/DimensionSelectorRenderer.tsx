@@ -88,9 +88,8 @@ export function DimensionSelectorRenderer({
 				perNode,
 				snapToPeriod: true,
 				downsampleToWindow: true,
-				expanded: !!fillParent,
 			}),
-		[runtimeSpec, records, timeRange, nodes, perNode, fillParent],
+		[runtimeSpec, records, timeRange, nodes, perNode],
 	);
 
 	// Build the dimension list (the chip-row values) from each series's

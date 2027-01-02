@@ -5,9 +5,10 @@
 // emits SeriesData; this component handles all the chip/node UI plus
 // the path-discovery + viewMode threading.
 
+import { foldedRowCount } from '@/integrations/api/instance/status/getAnalytics';
 import { useMemo, useState } from 'react';
 import { NodeLegend } from '../charts/NodeLegend';
-import { targetBucketMs } from '../context/timePresets';
+import { renderBucketMs } from '../context/timePresets';
 import { useNodeSelection } from '../hooks/useNodeSelection';
 import { getNodeColor } from '../lib/nodeColors';
 import { shortenNodeLabel } from '../lib/nodeLabels';
@@ -27,14 +28,15 @@ interface Props {
 	/** Compute the SeriesData for the chosen viewMode + selected path.
 	 *  - per-node + path selected: emit one series per node (key is node id)
 	 *  - aggregate + path selected: emit one cluster series for that path
-	 *  - aggregate + no selection: emit one series per path (cluster aggregate) */
+	 *  - aggregate + no selection: emit one series per path (cluster aggregate)
+	 *  `timeRange` is the chart's window, for a rate taken over each point. */
 	compute: (
 		records: AnalyticsDataPoint[],
-		options: { perNode: boolean; selectedPath: string | null },
+		options: { perNode: boolean; selectedPath: string | null; timeRange?: TimeRange },
 	) => SeriesData;
 	/** How to fold points when the window is wider than the render lattice.
-	 *  Defaults to 'mean', correct for a per-second rate (request-rate): equal
-	 *  time buckets, so the coarse rate is the mean of the fine rates. A ratio
+	 *  Defaults to 'mean'. A rate computed over the window's points
+	 *  (request-rate) is already on the lattice, so no fold moves it; a ratio
 	 *  metric would pass 'count-weighted-mean' to stay Σ-correct. */
 	downsampleAggregator?: Aggregator;
 }
@@ -61,7 +63,7 @@ export function PerPathRateRenderer({
 			const path = (r as Record<string, unknown>).path;
 			if (typeof path !== 'string') { continue; }
 			const c = (r as Record<string, unknown>).count;
-			const count = typeof c === 'number' && Number.isFinite(c) ? c : 0;
+			const count = (typeof c === 'number' && Number.isFinite(c) ? c : 0) * foldedRowCount(r as AnalyticsDataPoint);
 			totals.set(path, (totals.get(path) ?? 0) + count);
 		}
 		return [...totals.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p);
@@ -77,7 +79,7 @@ export function PerPathRateRenderer({
 
 	const data = useMemo<SeriesData>(
 		() => {
-			const raw = compute(records, { perNode, selectedPath: effective || null });
+			const raw = compute(records, { perNode, selectedPath: effective || null, timeRange });
 			// These derived metrics build series from raw columns and reach the
 			// chart through this custom Renderer, so they skip runPipeline's
 			// downsample pass and MetricRenderer's derived-fold. Fold here or a
@@ -86,11 +88,11 @@ export function PerPathRateRenderer({
 			if (!timeRange) { return raw; }
 			return downsampleDerivedSeriesData(
 				raw,
-				targetBucketMs(timeRange.endTime - timeRange.startTime, { expanded: !!fillParent }),
+				renderBucketMs(timeRange),
 				downsampleAggregator,
 			);
 		},
-		[records, perNode, effective, compute, timeRange, fillParent, downsampleAggregator],
+		[records, perNode, effective, compute, timeRange, downsampleAggregator],
 	);
 
 	const { isActive, handleLegendClick } = useNodeSelection(nodes);

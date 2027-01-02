@@ -1,7 +1,9 @@
 import { useInstanceClientParams } from '@/config/useInstanceClient';
 import { useEditorView } from '@/features/instance/applications/hooks/useEditorView';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { useAddComponentMutation } from '@/integrations/api/instance/applications/addComponent';
 import { findBy } from '@/lib/arrays/findBy';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -11,8 +13,9 @@ import { templates } from './templates';
 export function useCreateFromTemplate(
 	setIsReloading: (isReloading: boolean) => void,
 ) {
-	const { mutate, isPending: isCreatingFromTemplate } = useAddComponentMutation();
+	const { mutateAsync, isPending: isCreatingFromTemplate } = useAddComponentMutation();
 	const instanceParams = useInstanceClientParams();
+	const queryClient = useQueryClient();
 	const { reloadRootEntries, setFocusedItem, setExpandedItems, setSelectedItems } = useEditorView();
 	const callback = useCallback(({
 		contents,
@@ -33,7 +36,7 @@ export function useCreateFromTemplate(
 				id: toastId,
 			});
 		}
-		mutate({
+		void mutateAsync({
 			project,
 			template: template.npm || template.githubUrl,
 			...instanceParams,
@@ -50,8 +53,20 @@ export function useCreateFromTemplate(
 				setSelectedItems([project]);
 				setExpandedItems([project]);
 			},
+		}).catch(() => undefined).finally(() => {
+			// Here, not in a callback React Query drops once the form unmounts. The mutation cache reports a failure.
+			void invalidateComponentSchemas(queryClient);
 		});
-	}, [mutate, instanceParams, setIsReloading, reloadRootEntries, setFocusedItem, setExpandedItems, setSelectedItems]);
+	}, [
+		mutateAsync,
+		instanceParams,
+		queryClient,
+		setIsReloading,
+		reloadRootEntries,
+		setFocusedItem,
+		setExpandedItems,
+		setSelectedItems,
+	]);
 
 	return useMemo(() => ({
 		isCreatingFromTemplate,

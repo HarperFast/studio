@@ -497,4 +497,47 @@ describe('EditorViewProvider openedEntryContents', () => {
 		expect(onSecond).toEqual(new Set([undefined, OTHER_SCRIPT]));
 		expect(buffer.content).toBe(DRAFT);
 	});
+
+	it("marks Browse's schemas stale once a schema file's save lands, and leaves them for any other file", async () => {
+		renderProvider();
+		const schemaKeys = ['component-schemas', 'schema-relationships', 'schema-table-files'].map(name => [
+			'instance-1',
+			name,
+		]);
+		schemaKeys.forEach(schemaKey => queryClient.setQueryData(schemaKey, {}));
+		const stale = () => schemaKeys.map(schemaKey => queryClient.getQueryState(schemaKey)?.isInvalidated);
+		await openEntry(script, SCRIPT);
+		await startSave(SAVED_SCRIPT)();
+		expect(stale()).toEqual([false, false, false]);
+
+		await openEntry(newSchema, '');
+		const finishSave = startSave(DRAFT);
+		await act(async () => {});
+		expect(stale()).toEqual([false, false, false]);
+		await finishSave();
+
+		expect(stale()).toEqual([true, true, true]);
+	});
+
+	it("marks Browse's schemas stale after a schema file's save fails, since it may still have been written", async () => {
+		renderProvider();
+		queryClient.setQueryData(['instance-1', 'component-schemas'], []);
+		await openEntry(newSchema, '');
+		let failWrite!: () => void;
+		server.writes.pending = new Promise((
+			_,
+			reject,
+		) => (failWrite = () => reject(new Error('timeout of 300000ms exceeded'))));
+		act(() =>
+			editorView.saveFile({ ...server.current.params, file: 'schemas/thing.graphql', payload: DRAFT, project: 'punch' })
+		);
+		await waitFor(() => expect(editorView.isSavingFile).toBe(true));
+
+		await act(async () => failWrite());
+
+		await waitFor(() => expect(editorView.isSavingFile).toBe(false));
+		await waitFor(() =>
+			expect(queryClient.getQueryState(['instance-1', 'component-schemas'])?.isInvalidated).toBe(true)
+		);
+	});
 });

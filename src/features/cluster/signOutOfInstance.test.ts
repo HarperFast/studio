@@ -2,7 +2,10 @@
 import type { Instance, LocalUser } from '@/integrations/api/api.patch';
 import { isCancelledError, type QueryKey } from '@tanstack/react-query';
 import type { AxiosInstance } from 'axios';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { onInstanceLogoutSubmit } = vi.hoisted(() => ({ onInstanceLogoutSubmit: vi.fn() }));
+vi.mock('@/integrations/api/instance/auth/onInstanceLogoutSubmit', () => ({ onInstanceLogoutSubmit }));
 
 // Imported after jsdom localStorage exists — the store snapshots it in its constructor.
 const { authStore } = await import('@/features/auth/store/authStore');
@@ -25,12 +28,20 @@ function makeInstance(id: string, fqdn: string): Instance {
 	} as Instance;
 }
 
-function makeClient(): AxiosInstance {
-	return { post: vi.fn().mockResolvedValue({ data: { message: 'logged out' } }) } as unknown as AxiosInstance;
+function loggedOut() {
+	return onInstanceLogoutSubmit.mock.calls.map(([{ entityId, instanceClient }]) => ({
+		entityId,
+		baseURL: (instanceClient as AxiosInstance).defaults.baseURL,
+	}));
 }
 
 describe('signOutOfInstance', () => {
+	beforeEach(() => {
+		onInstanceLogoutSubmit.mockResolvedValue({ message: 'Logout successful' });
+	});
+
 	afterEach(() => {
+		vi.resetAllMocks();
 		// Reset the singleton store's state between tests.
 		for (const id of ['ins-a', 'ins-b', 'clu-1']) {
 			authStore.signOutLocally(id);
@@ -54,7 +65,7 @@ describe('signOutOfInstance', () => {
 		}
 		kept.push(...records.map(({ queryKey }) => queryKey));
 
-		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com'), instanceClient: makeClient() });
+		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com') });
 
 		expect(dropped.filter(cached)).toEqual([]);
 		expect(kept.filter(cached)).toEqual(kept);
@@ -70,7 +81,7 @@ describe('signOutOfInstance', () => {
 			staleTime: 0,
 		});
 
-		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com'), instanceClient: makeClient() });
+		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com') });
 		answer({ entries: ['read before the sign-out, answered after it'] });
 
 		await expect(reload).rejects.toSatisfy(isCancelledError);
@@ -84,10 +95,9 @@ describe('signOutOfInstance', () => {
 		authStore.setUserForIdAndKey('ins-a', 'https://node-a.example.com:9925/', user);
 		authStore.setUserForIdAndKey('ins-b', 'https://node-b.example.com:9925/', user);
 
-		const instanceClient = makeClient();
-		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com'), instanceClient });
+		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com') });
 
-		expect(instanceClient.post).toHaveBeenCalledWith('/', { operation: 'logout' });
+		expect(loggedOut()).toEqual([{ entityId: 'ins-a', baseURL: 'https://node-a.example.com:9925/' }]);
 		expect(authStore.getConnectionById('ins-a').user).toBeNull();
 		expect(authStore.getConnectionById('clu-1').user).toBeNull();
 		expect(authStore.getConnectionById('ins-b').user).toBe(user);
@@ -102,10 +112,7 @@ describe('signOutOfInstance', () => {
 		authStore.flagForBasicAuth('clu-1', { username: 'admin', password: 'pw' });
 		authStore.flagForFabricConnect('clu-1', true);
 
-		await signOutOfInstance({
-			instance: makeInstance('ins-a', 'node-a.example.com'),
-			instanceClient: makeClient(),
-		});
+		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com') });
 
 		expect(authStore.checkForBasicAuth('clu-1')).toBeUndefined();
 		expect(authStore.checkForFabricConnect('clu-1')).toBe(false);
@@ -115,13 +122,36 @@ describe('signOutOfInstance', () => {
 		authStore.setUserForIdAndKey('clu-1', 'https://cluster.example.com:9925/', user);
 		authStore.setUserForIdAndKey('ins-a', 'https://node-a.example.com:9925/', user);
 		authStore.flagForBasicAuth('ins-a', { username: 'admin', password: 'pw' });
-		const instanceClient = { post: vi.fn().mockRejectedValue(new Error('network down')) } as unknown as AxiosInstance;
+		onInstanceLogoutSubmit.mockRejectedValue(new Error('network down'));
 
 		// Resolves despite the failed POST — a failed logout must not leave stale flags/credentials.
-		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com'), instanceClient });
+		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com') });
 
 		expect(authStore.getConnectionById('ins-a').user).toBeNull();
 		expect(authStore.getConnectionById('clu-1').user).toBeNull();
 		expect(authStore.checkForBasicAuth('ins-a')).toBeUndefined();
+	});
+
+	it("logs out over the instance's own connection while the cluster is reached through the proxy (#1974)", async () => {
+		authStore.flagForFabricConnect('clu-1', true);
+		authStore.setUserForIdAndKey('ins-a', 'https://node-a.example.com:9925/', user);
+
+		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com') });
+
+		expect(loggedOut()).toEqual([{ entityId: 'ins-a', baseURL: 'https://node-a.example.com:9925/' }]);
+		expect(authStore.checkForFabricConnect('clu-1')).toBe(false);
+	});
+
+	it('posts nothing for an instance reached through the proxy, and still signs it and its cluster out (#1974)', async () => {
+		authStore.flagForFabricConnect('ins-a', true);
+		authStore.setUserForIdAndKey('ins-a', 'https://node-a.example.com:9925/', user);
+		authStore.setUserForIdAndKey('clu-1', 'https://cluster.example.com:9925/', user);
+
+		await signOutOfInstance({ instance: makeInstance('ins-a', 'node-a.example.com') });
+
+		expect(onInstanceLogoutSubmit).not.toHaveBeenCalled();
+		expect(authStore.checkForFabricConnect('ins-a')).toBe(false);
+		expect(authStore.getConnectionById('ins-a').user).toBeNull();
+		expect(authStore.getConnectionById('clu-1').user).toBeNull();
 	});
 });

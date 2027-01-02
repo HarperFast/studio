@@ -53,7 +53,7 @@ export const UpsertClusterSchema = z.object({
 		}),
 	).max(100, { error: 'A maximum of 100 instances can be added to each cluster.' }),
 
-	/** Unbound grant to claim on create; the server ignores it on edit. */
+	/** The grant to claim: an unbound one on create, the cluster's pending comp on edit. */
 	grantId: z.string().optional(),
 
 	recordLocks: z.boolean().optional(),
@@ -61,6 +61,7 @@ export const UpsertClusterSchema = z.object({
 	/** Saved with a draft for the billing redirect, so a "Keep this plan" survives it. */
 	keepPlan: z.boolean().optional(),
 	skipGtmWait: z.boolean().optional(),
+	batchSize: z.number().int().min(1).optional(),
 	sourceClusterId: z.string().optional(),
 	/** A `CLUSTER_PRESETS` id; Studio installs it once the new cluster's admin signs in. */
 	preset: z.string().optional(),

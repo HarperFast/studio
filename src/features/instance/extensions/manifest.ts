@@ -490,8 +490,18 @@ export interface ResolvedExtensionPage extends ExtensionPageManifest {
 	component: string;
 	/** The top-level app the page belongs to, whether it declared the page or loads the plugin that did. */
 	application?: string;
+	/**
+	 * For a plugin's page, the plugins from the app down to the one that declared it (a plugin can load
+	 * plugins), so `component` is `application` and these joined by dots. Absent for the app's own pages.
+	 */
+	plugins?: string[];
 	/** PROTOTYPE: served by the in-memory demo data source rather than the cluster. */
 	demo?: boolean;
+}
+
+/** Without `application` (a Harper from before plugin pages, or the dev prototype), a page's component is its app. */
+export function pageApplication(page: Pick<ResolvedExtensionPage, 'application' | 'component'>): string {
+	return page.application ?? page.component;
 }
 
 export function resolveExtensionPages(manifests: StudioExtensionManifest[], demo = false): ResolvedExtensionPage[] {

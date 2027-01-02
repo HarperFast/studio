@@ -104,9 +104,8 @@ export function MainThreadRenderer(
 			perNode,
 			snapToPeriod: true,
 			downsampleToWindow: true,
-			expanded: !!fillParent,
 		});
-	}, [selected, records, timeRange, nodes, perNode, fillParent]);
+	}, [selected, records, timeRange, nodes, perNode]);
 
 	const { data: filteredData, isActive, handleLegendClick } = useNodeFilteredSeries(data, nodes);
 

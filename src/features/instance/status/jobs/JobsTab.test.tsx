@@ -315,7 +315,24 @@ describe('JobsTab', () => {
 
 			expect(navigateMock).toHaveBeenLastCalledWith({
 				to: '.',
-				search: { tab: 'jobs', range: '24h', refresh: 300_000, jobsRefresh: 30_000 },
+				search: { tab: 'jobs', range: '24h', bucket: 0, refresh: 300_000, jobsRefresh: 30_000 },
+			});
+		});
+
+		it("resets the charts' resolution pick when Jobs changes the shared range", async () => {
+			// 15 minutes is a 24h resolution; the charts' pick was sized to 24h.
+			await openWith({ bucket: 900_000 });
+
+			fireEvent.pointerDown(screen.getByRole('combobox', { name: 'Jobs started within' }), {
+				button: 0,
+				ctrlKey: false,
+				pointerType: 'mouse',
+			});
+			fireEvent.click(await screen.findByRole('option', { name: 'Last 6 hours' }));
+
+			expect(navigateMock).toHaveBeenLastCalledWith({
+				to: '.',
+				search: expect.objectContaining({ range: '6h', bucket: 0 }),
 			});
 		});
 	});

@@ -64,7 +64,8 @@ export function JobsTab({ instanceParams }: Props) {
 		enabled: allowed === true,
 	}));
 
-	const setRange = (range: TimePresetId) => void navigate({ to: '.', search: { ...search, range } });
+	// The charts share `range`, and their resolution pick was sized to the old one.
+	const setRange = (range: TimePresetId) => void navigate({ to: '.', search: { ...search, range, bucket: 0 } });
 	const setRefresh = (jobsRefresh: number) => void navigate({ to: '.', search: { ...search, jobsRefresh } });
 
 	return (

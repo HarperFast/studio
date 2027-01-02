@@ -35,6 +35,8 @@ export const stableExternalRoutes = [
 	'/{organizationId}/{clusterId}/config/deployments/{deploymentId}',
 	'/{organizationId}/{clusterId}/logs',
 	'/{organizationId}/{clusterId}/instance/{instanceId}',
+	// Central-manager's Slack usage alerts: the "Mute alerts for this cluster" button, with `?muteCluster=` (#2270).
+	'/admin/monitoring',
 	// Central-manager's emails and sign-in flow.
 	'/sign-in',
 	'/sign-up',

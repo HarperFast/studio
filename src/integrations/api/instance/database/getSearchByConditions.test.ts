@@ -1,9 +1,13 @@
 import type { InstanceAttribute } from '@/integrations/api/api.patch';
 import { registerConnectionGeneration } from '@/integrations/api/connectionGeneration';
 import {
+	castFilterValue,
+	getSearchByConditions,
 	getSearchByConditionsOptions,
 	getSearchByConditionsPage,
 	parseComparator,
+	type SearchFilter,
+	searchFiltersIdentity,
 	translateColumnFilterToSearchCondition,
 	translateColumnFilterToSearchConditions,
 } from '@/integrations/api/instance/database/getSearchByConditions';
@@ -584,5 +588,252 @@ describe('getSearchByConditionsPage over CBOR', () => {
 
 		expect(getSearchByConditionsOptions({ ...options, encoding: 'cbor' }).queryKey.at(-1)).toBe('cbor');
 		expect(getSearchByConditionsOptions(options).queryKey.at(-1)).toBe('json');
+	});
+});
+
+describe('integers past 2^53', () => {
+	const PAST_2_53 = 2n ** 53n + 1n; // 9007199254740993, which a double rounds to 2^53
+	const typed = (type: string) => ({ attribute: 'n', type }) as InstanceAttribute;
+
+	it('sends a BigInt column its exact value over CBOR, and refuses what JSON would round', () => {
+		expect(castFilterValue('9007199254740993', typed('BigInt'), 'cbor')).toBe(PAST_2_53);
+		expect(castFilterValue('-9007199254740993', typed('BigInt'), 'cbor')).toBe(-PAST_2_53);
+		expect(() => castFilterValue('9007199254740993', typed('BigInt'), 'json')).toThrow(
+			"9007199254740993 can't be searched exactly over this connection, which sends searches as JSON: as a number it becomes 9007199254740992.",
+		);
+		expect(() => castFilterValue('9007199254740993', typed('BigInt'))).toThrow('sends searches as JSON');
+	});
+
+	it('keeps an integer a double holds as a number, and sends a BigInt over CBOR past 2^53 all the same', () => {
+		expect(castFilterValue('9007199254740992', typed('BigInt'), 'cbor')).toBe(2 ** 53);
+		expect(castFilterValue('-9007199254740992', typed('BigInt'), 'json')).toBe(-(2 ** 53));
+		expect(castFilterValue('36028797018963968', typed('BigInt'), 'cbor')).toBe(2n ** 55n);
+		// Harper's JSON parse reads 2^55 back exactly.
+		expect(castFilterValue('36028797018963968', typed('BigInt'), 'json')).toBe(2 ** 55);
+	});
+
+	it("refuses an integer no double reaches, and keeps parseInt's grammar for the rest", () => {
+		const huge = `1${'0'.repeat(400)}`;
+		expect(castFilterValue(huge, typed('BigInt'), 'cbor')).toBe(10n ** 400n);
+		expect(() => castFilterValue(huge, typed('BigInt'), 'json')).toThrow("a number can't hold it");
+		expect(castFilterValue(' 12abc', typed('BigInt'), 'cbor')).toBe(12);
+		expect(castFilterValue('+9007199254740993', typed('BigInt'), 'cbor')).toBe(PAST_2_53);
+		expect(castFilterValue('1.9', typed('Int'), 'cbor')).toBe(1);
+		expect(() => castFilterValue('abc', typed('BigInt'), 'cbor')).toThrow('does not appear to be a valid number');
+	});
+
+	it('reads an Int or BigInt exponent as all of its integer, not its leading digit', () => {
+		expect(castFilterValue('1e23', typed('BigInt'), 'cbor')).toBe(10n ** 23n);
+		expect(castFilterValue('9.007199254740993e15', typed('BigInt'), 'cbor')).toBe(PAST_2_53);
+		expect(() => castFilterValue('1e23', typed('BigInt'), 'json')).toThrow(
+			"100000000000000000000000 can't be searched exactly over this connection",
+		);
+		expect(() => castFilterValue('9.007199254740993e15', typed('Int'), 'cbor')).toThrow(
+			"An Int column can't be searched for 9007199254740993 exactly",
+		);
+		expect(castFilterValue('1e3', typed('Int'), 'json')).toBe(1000);
+		expect(castFilterValue(' 1.5e0 ', typed('Int'), 'json')).toBe(1);
+		expect(() => castFilterValue('1e400', typed('BigInt'), 'cbor')).toThrow(
+			'1e400 is too large to read from an exponent. Enter its digits instead.',
+		);
+		expect(castFilterValue('0e9999999999', typed('BigInt'), 'cbor')).toBe(0);
+		expect(castFilterValue(`-0.0e${'9'.repeat(320)}`, typed('Int'), 'json')).toBe(0);
+	});
+
+	it('refuses an Int or a Long that would round on either connection, since Harper takes only a number there', () => {
+		for (const encoding of ['cbor', 'json'] as const) {
+			expect(() => castFilterValue('9007199254740993', typed('Long'), encoding)).toThrow(
+				"A Long column can't be searched for 9007199254740993 exactly: Harper takes only a number there, and as a number it becomes 9007199254740992.",
+			);
+			expect(() => castFilterValue('9007199254740993', typed('Int'), encoding)).toThrow(
+				"An Int column can't be searched for 9007199254740993 exactly",
+			);
+		}
+		expect(castFilterValue('9007199254740992', typed('Long'), 'cbor')).toBe(2 ** 53);
+		// A Long was read with parseFloat: a decimal or an exponent is still a double.
+		expect(castFilterValue('1.5', typed('Long'), 'cbor')).toBe(1.5);
+		expect(castFilterValue('1e3', typed('Long'), 'cbor')).toBe(1000);
+		expect(castFilterValue('9007199254740992.0', typed('Long'), 'cbor')).toBe(2 ** 53);
+	});
+
+	it('refuses a Long written with a decimal or an exponent where the double rounds it', () => {
+		for (const written of ['9007199254740993.0', '9.007199254740993e15', '18014398509481990.0', '1e23']) {
+			expect(() => castFilterValue(written, typed('Long'), 'cbor')).toThrow(
+				'exactly: Harper takes only a number there',
+			);
+		}
+		expect(() => castFilterValue('9007199254740992.5', typed('Long'), 'cbor')).toThrow(
+			"9007199254740992.5 can't be searched exactly: a number keeps about 16 digits.",
+		);
+	});
+
+	it('reads an untyped decimal integer exactly, and leaves an exponent form a string, as autoCast does', () => {
+		expect(castFilterValue('9007199254740993.0', undefined, 'cbor')).toBe(PAST_2_53);
+		expect(() => castFilterValue('9007199254740993.0', undefined, 'json')).toThrow('sends searches as JSON');
+		expect(castFilterValue('9007199254740992.0', undefined, 'json')).toBe(2 ** 53);
+		expect(castFilterValue('9007199254740993e0', undefined, 'cbor')).toBe('9007199254740993e0');
+		expect(() => castFilterValue('9007199254740992.5', undefined, 'cbor')).toThrow('a number keeps about 16 digits');
+	});
+
+	it('treats an untyped integer literal like a BigInt column', () => {
+		expect(castFilterValue(' 9007199254740993 ', undefined, 'cbor')).toBe(PAST_2_53);
+		expect(castFilterValue('9007199254740993', typed('Any'), 'cbor')).toBe(PAST_2_53);
+		expect(() => castFilterValue('9007199254740993', undefined, 'json')).toThrow('sends searches as JSON');
+		expect(castFilterValue('5', undefined, 'json')).toBe(5);
+		expect(castFilterValue('007', undefined, 'cbor')).toBe('007');
+		expect(castFilterValue('1.5', undefined, 'cbor')).toBe(1.5);
+	});
+
+	it('carries the encoding into a range and into a relationship filter on the related key', () => {
+		const bigint = typed('BigInt');
+		expect(
+			translateColumnFilterToSearchConditions(
+				'n',
+				'>= 9007199254740993 & < 9007199254740999',
+				bigint,
+				undefined,
+				'cbor',
+			)
+				.map(({ search_value }) => search_value),
+		).toEqual([PAST_2_53, PAST_2_53 + 6n]);
+		const owner = {
+			relatedTableName: 'Owner',
+			relatedPrimaryKey: 'id',
+			relatedAttributes: [{ attribute: 'id', type: 'BigInt' }],
+			foreignKeyAttribute: 'ownerId',
+			isToMany: false,
+			resolvable: true,
+		};
+		expect(translateColumnFilterToSearchCondition('owner', '.id 9007199254740993', undefined, owner, 'cbor')).toEqual({
+			search_attribute: 'ownerId',
+			search_type: 'equals',
+			search_value: PAST_2_53,
+		});
+		expect(() => translateColumnFilterToSearchCondition('owner', '.id 9007199254740993', undefined, owner)).toThrow(
+			'sends searches as JSON',
+		);
+	});
+});
+
+describe('searchFiltersIdentity', () => {
+	const condition = (search_value: unknown): SearchFilter => ({
+		search_attribute: 'n',
+		search_type: 'equals',
+		search_value,
+	});
+
+	it('tells a BigInt, a number and a string apart without throwing', () => {
+		const identities = [5n, 5, '5', 'b:5', ['5'], [5n]].map((value) => searchFiltersIdentity([condition(value)]));
+		expect(new Set(identities).size).toBe(identities.length);
+	});
+
+	it('tells filters apart however deep they nest', () => {
+		const nest = (leaf: SearchFilter, depth: number): SearchFilter[] =>
+			depth === 0 ? [leaf] : [{ operator: 'and', conditions: nest(leaf, depth - 1) }];
+		expect(searchFiltersIdentity(nest(condition(1), 40))).not.toBe(searchFiltersIdentity(nest(condition(2), 40)));
+	});
+
+	it('is the same string for the same array, and keys the query by it', () => {
+		const filters = [condition(2n ** 60n)];
+		expect(searchFiltersIdentity(filters)).toBe(searchFiltersIdentity(filters));
+		const { client } = fakeHarperClient(() => ({ body: [] }));
+		const options = getSearchByConditionsOptions({
+			enabled: true,
+			entityId: 'instance-1',
+			instanceClient: client,
+			databaseName: 'data',
+			tableName: 'pets',
+			conditions: filters,
+			sort: { attribute: '', descending: false },
+			pageIndex: 0,
+			pageSize: 20,
+			onlyIfCached: false,
+		});
+		expect(options.queryKey).toContain(searchFiltersIdentity(filters));
+		expect(() => JSON.stringify(options.queryKey)).not.toThrow();
+	});
+});
+
+describe('getSearchByConditions with a BigInt condition', () => {
+	const PAST_2_53 = 2n ** 53n + 1n;
+	const params = {
+		entityId: 'instance-1',
+		databaseName: 'data',
+		tableName: 'pets',
+		conditions: [{
+			search_attribute: 'ownerId',
+			search_type: 'between' as const,
+			search_value: [PAST_2_53, PAST_2_53 + 1n],
+		}],
+		sort: { attribute: '', descending: false },
+		pageIndex: 0,
+		pageSize: 20,
+		onlyIfCached: false,
+	};
+
+	it('sends a CBOR body and reads a JSON answer, as a list holding a Blob needs', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [{ id: 'p1' }] }));
+
+		const { data } = await getSearchByConditions({ ...params, instanceClient: client });
+
+		expect(data).toEqual([{ id: 'p1' }]);
+		expect(requests).toEqual([{ cbor: true, jsonAnswer: true, body: expect.anything() }]);
+		expect(requests[0].body.conditions).toEqual([{
+			...params.conditions[0],
+			search_value: [PAST_2_53, PAST_2_53 + 1n],
+		}]);
+	});
+
+	it('keeps an export’s answer as text', async () => {
+		const { client } = fakeHarperClient(() => ({ body: [{ id: 'p1', n: PAST_2_53 }] }));
+
+		const { data } = await getSearchByConditions({ ...params, instanceClient: client, responseType: 'text' });
+
+		expect(data).toBe('[{"id":"p1","n":9007199254740993}]');
+	});
+
+	it("refuses through Fabric's proxy without sending anything", async () => {
+		const { client, requests } = fakeHarperClient(
+			() => ({ body: [] }),
+			'https://cm.example.com/Cluster/cluster-1/operation',
+		);
+
+		await expect(getSearchByConditions({ ...params, instanceClient: client })).rejects.toThrow(
+			"This connection sends searches as JSON, which can't hold an integer this large exactly.",
+		);
+		expect(requests).toEqual([]);
+	});
+
+	it('finds a nested BigInt too', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [] }));
+		const conditions = [{
+			operator: 'or' as const,
+			conditions: [{ ...params.conditions[0], search_value: PAST_2_53 }],
+		}];
+
+		await getSearchByConditions({ ...params, conditions, instanceClient: client });
+
+		expect(requests[0].cbor).toBe(true);
+	});
+
+	it('finds a BigInt however deep the groups go', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [] }));
+		let conditions: SearchFilter[] = [{ ...params.conditions[0], search_value: PAST_2_53 }];
+		for (let depth = 0; depth < 40; depth++) {
+			conditions = [{ operator: 'and', conditions }];
+		}
+
+		await getSearchByConditions({ ...params, conditions, instanceClient: client });
+
+		expect(requests).toEqual([{ cbor: true, jsonAnswer: true, body: expect.anything() }]);
+	});
+
+	it('finds a BigInt inside an object value', async () => {
+		const { client, requests } = fakeHarperClient(() => ({ body: [] }));
+		const conditions = [{ search_attribute: 'owner', search_type: 'equals' as const, search_value: { id: PAST_2_53 } }];
+
+		await getSearchByConditions({ ...params, conditions, instanceClient: client });
+
+		expect(requests).toEqual([{ cbor: true, jsonAnswer: true, body: expect.anything() }]);
 	});
 });

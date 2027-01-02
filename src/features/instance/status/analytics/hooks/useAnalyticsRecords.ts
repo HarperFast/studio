@@ -1,6 +1,10 @@
 import type { InstanceClientIdConfig, InstanceTypeConfig } from '@/config/instanceClientConfig';
-import { type AnalyticsCondition, getRawAnalyticsQueryOptions } from '@/integrations/api/instance/status/getAnalytics';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import {
+	type AnalyticsCondition,
+	analyticsKeyWindow,
+	getRawAnalyticsQueryOptions,
+} from '@/integrations/api/instance/status/getAnalytics';
+import { type QueryKey, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import type { AnalyticsDataPoint } from '../types/analytics';
 
@@ -14,9 +18,11 @@ export interface UseAnalyticsRecordsArgs {
 	 *  `missingFields`, which the renderer can use to show a precise empty
 	 *  state instead of a blank chart. */
 	requiredFields?: readonly string[];
-	/** Hint to Harper for the desired bucket size in ms. Honored when the
-	 *  server supports it; otherwise it's a client-side soft cap row guard. */
+	/** Sent to Harper as `bucket_ms`; Harper before 5.5 ignores it. */
 	bucketMs?: number;
+	enabled?: boolean;
+	/** A failure the caller already falls back from: no toast, no RUM error. */
+	optional?: boolean;
 }
 
 export interface UseAnalyticsRecordsResult {
@@ -30,12 +36,13 @@ export interface UseAnalyticsRecordsResult {
 	fieldKeys: Set<string>;
 	/** Subset of `requiredFields` that did not appear on any row. */
 	missingFields: string[];
-	/** True while `data` is the previous window's rows held by
-	 *  `keepPreviousData` during an in-flight window change — the rows do
+	/** True while `data` is the previous window's rows held on screen during
+	 *  an in-flight window change (see `previousWindowRows`) — the rows do
 	 *  NOT belong to the requested [startTime, endTime]. Consumers that
 	 *  pair `data` with the requested window (CSV export filenames,
 	 *  previous-vs-current deltas) must gate on this. */
 	isPlaceholderData: boolean;
+	isSuccess: boolean;
 	refetch: () => void;
 }
 
@@ -46,16 +53,38 @@ const RESERVED = new Set(['time', 'node']);
 // each render churned every dependent useMemo on every render.
 const EMPTY: readonly AnalyticsDataPoint[] = Object.freeze([]);
 
+/** How many times wider than the window on screen a new window may be and
+ *  still draw the old rows while it loads. Past this the old rows would fill
+ *  under half of the new x-axis (1 hour widened to 7 days leaves them in the
+ *  last 0.6%), so the panel shows its loading skeleton instead. */
+const MAX_PLACEHOLDER_WIDENING = 2;
+
+/** React Query reuses a placeholder for as long as the function passed is the
+ *  same one, so each window needs its own. */
+function previousWindowRows(startTime: number, endTime: number) {
+	return (
+		previousRows: AnalyticsDataPoint[] | undefined,
+		previousQuery: { queryKey: QueryKey } | undefined,
+	): AnalyticsDataPoint[] | undefined => {
+		const previous = previousQuery ? analyticsKeyWindow(previousQuery.queryKey) : null;
+		if (previous && endTime - startTime > (previous.endTime - previous.startTime) * MAX_PLACEHOLDER_WIDENING) {
+			return undefined;
+		}
+		return previousRows;
+	};
+}
+
 /** Adapter from studio's `get_analytics` operation to the analytics-viz spec
- *  pipeline. Passes rows through verbatim and exposes a schema-drift signal so
- *  callers can render an explicit "field unavailable" state.
+ *  pipeline. Passes rows through as getRawAnalytics returns them and exposes a
+ *  schema-drift signal so callers can render an explicit "field unavailable"
+ *  state.
  *
  *  This hook never polls: a `[startTime, endTime]` window is a fixed snapshot
  *  (it participates in the query key), so re-fetching it can only return the
  *  same range. Auto-refresh works by the caller sliding the window forward
  *  (see `StatusTabsInner`), which produces a new query key and one fresh
- *  fetch per panel; `keepPreviousData` keeps the old series on screen while
- *  the new window loads. */
+ *  fetch per panel; the old series stays on screen while the new window
+ *  loads, unless the new window is much wider (`previousWindowRows`). */
 export function useAnalyticsRecords({
 	metric,
 	startTime,
@@ -64,6 +93,8 @@ export function useAnalyticsRecords({
 	instanceParams,
 	requiredFields,
 	bucketMs,
+	enabled = true,
+	optional = false,
 }: UseAnalyticsRecordsArgs): UseAnalyticsRecordsResult {
 	const queryOpts = getRawAnalyticsQueryOptions({
 		metric,
@@ -73,9 +104,12 @@ export function useAnalyticsRecords({
 		instanceParams,
 		bucketMs,
 	});
+	const placeholderData = useMemo(() => previousWindowRows(startTime, endTime), [startTime, endTime]);
 
 	const query = useQuery({
 		...queryOpts,
+		enabled,
+		...(optional ? { meta: { quietErrors: true } } : {}),
 		// A fixed window's data is effectively immutable (Harper may still be
 		// aggregating the newest bucket, but the next window slide re-fetches
 		// it anyway), so never treat a cached window as stale — remounts and
@@ -84,12 +118,12 @@ export function useAnalyticsRecords({
 		// …but do bound retention: every window slide strands the previous
 		// snapshot (up to the row cap) as an inactive cache entry, and the
 		// default 5-minute gcTime would hold a rolling backlog of them on a
-		// fast refresh cadence. One minute is enough for keepPreviousData to
+		// fast refresh cadence. One minute is enough for the placeholder to
 		// bridge the swap and for quick tab flips to hit cache.
 		gcTime: 60_000,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
-		placeholderData: keepPreviousData,
+		placeholderData,
 	});
 
 	const data = (query.data ?? EMPTY) as AnalyticsDataPoint[];
@@ -139,6 +173,7 @@ export function useAnalyticsRecords({
 		fieldKeys,
 		missingFields,
 		isPlaceholderData: query.isPlaceholderData,
+		isSuccess: query.isSuccess,
 		refetch: query.refetch,
 	};
 }

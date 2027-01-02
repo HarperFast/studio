@@ -24,6 +24,14 @@ export interface ResolvedInstanceConnection {
 	mode: 'direct' | 'proxy';
 }
 
+function utf8Binary(text: string): string {
+	let binary = '';
+	for (const byte of new TextEncoder().encode(text)) {
+		binary += String.fromCharCode(byte);
+	}
+	return binary;
+}
+
 /**
  * Resolve the operations endpoint, auth headers, and credentials mode for an instance —
  * the `fetch()` equivalent of {@link getInstanceClient}'s axios setup.
@@ -91,9 +99,8 @@ export function resolveInstanceConnection({
 	if (operationToken) {
 		headers.Authorization = `Bearer ${operationToken}`;
 	} else if (sendableBasicAuth && !fabricConnect) {
-		// btoa is Latin1-only; Harper credentials are ASCII in practice. axios handles
-		// UTF-8 internally — if non-ASCII creds ever surface, encode via TextEncoder here.
-		headers.Authorization = `Basic ${btoa(`${sendableBasicAuth.username}:${sendableBasicAuth.password}`)}`;
+		// The password as UTF-8 and the username as is, exactly as axios encodes them for the same credential.
+		headers.Authorization = `Basic ${btoa(`${sendableBasicAuth.username}:${utf8Binary(sendableBasicAuth.password)}`)}`;
 	}
 
 	return {

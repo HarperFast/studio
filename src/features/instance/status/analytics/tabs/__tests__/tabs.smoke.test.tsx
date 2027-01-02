@@ -29,6 +29,7 @@ function happyState() {
 		isEmpty: false,
 		fieldKeys: new Set(['count', 'mean', 'period', 'p50', 'p95', 'p99']),
 		missingFields: [],
+		isSuccess: true,
 		isPlaceholderData: false,
 		refetch: vi.fn(),
 	});
@@ -43,6 +44,7 @@ function loadingState() {
 		isEmpty: true,
 		fieldKeys: new Set(),
 		missingFields: [],
+		isSuccess: false,
 		isPlaceholderData: false,
 		refetch: vi.fn(),
 	});
@@ -57,6 +59,7 @@ function emptyMissingFieldsState(missing: string[]) {
 		isEmpty: true,
 		fieldKeys: new Set(),
 		missingFields: missing,
+		isSuccess: true,
 		isPlaceholderData: false,
 		refetch: vi.fn(),
 	});

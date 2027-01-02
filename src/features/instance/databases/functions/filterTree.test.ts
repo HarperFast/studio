@@ -1,10 +1,11 @@
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute } from '@/integrations/api/api.patch';
 import { SearchFilter } from '@/integrations/api/instance/database/getSearchByConditions';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	comparatorsFor,
 	conditionsToFilterTree,
+	conditionsToJson,
 	describeSearchFilters,
 	editFilterRule,
 	filterFields,
@@ -444,5 +445,126 @@ describe('updateFilterNode', () => {
 		expect(changed.children[0]).not.toBe(tree.children[0]);
 		expect(changed.children[1]).toBe(untouched);
 		expect(updateFilterNode(tree, 'missing', () => null)).toBe(tree);
+	});
+});
+
+describe('integers past 2^53 in the advanced filter', () => {
+	const PAST_2_53 = 2n ** 53n + 1n; // 9007199254740993
+	const bigSchema = {
+		attributesMap: { ...attributesMap, ownerId: { attribute: 'ownerId', type: 'BigInt' } },
+		relationshipInfoMap,
+	};
+
+	it('casts a typed value by the connection, and takes a BigInt for every comparator', () => {
+		const tree = newFilterGroup('and', [
+			rule(['ownerId'], 'greater_than', '9007199254740993'),
+			rule(['ownerId'], 'between', '9007199254740993', '9007199254740999'),
+		]);
+		expect(filterTreeToConditions(tree, { ...bigSchema, encoding: 'cbor' })).toEqual([
+			{ search_attribute: 'ownerId', search_type: 'greater_than', search_value: PAST_2_53 },
+			{ search_attribute: 'ownerId', search_type: 'between', search_value: [PAST_2_53, PAST_2_53 + 6n] },
+		]);
+		expect(() => filterTreeToConditions(tree, bigSchema)).toThrow(
+			"ownerId: 9007199254740993 can't be searched exactly over this connection",
+		);
+	});
+
+	it('shows a BigInt and a double past 2^53 by their exact digits', () => {
+		const filters: SearchFilter[] = [
+			{ search_attribute: 'ownerId', search_type: 'equals', search_value: PAST_2_53 },
+			{ search_attribute: 'ownerId', search_type: 'less_than', search_value: 2 ** 55 },
+		];
+		expect(describeSearchFilters(filters)).toBe(
+			'ownerId equals 9007199254740993 and ownerId is less than 36028797018963968',
+		);
+		const [first] = conditionsToFilterTree(filters).children as FilterRule[];
+		expect(first).toMatchObject({ value: '9007199254740993', typedValue: PAST_2_53 });
+		const [past64] = conditionsToFilterTree([{ ...filters[0], search_value: 2 ** 70 }]).children as FilterRule[];
+		expect(past64).toMatchObject({ value: '1180591620717411303424' });
+	});
+
+	it('writes the JSON tab with exact digits and reads back the same values', () => {
+		const filters: SearchFilter[] = [{
+			operator: 'or',
+			conditions: [
+				{ search_attribute: 'ownerId', search_type: 'equals', search_value: PAST_2_53 },
+				{ search_attribute: 'ownerId', search_type: 'between', search_value: [2 ** 55, 2 ** 70] },
+				{ search_attribute: 'name', search_type: 'equals', search_value: '9007199254740993' },
+			],
+		}];
+		const text = conditionsToJson(filters);
+		expect(text).toContain('"search_value": 9007199254740993');
+		expect(text).toContain('36028797018963968');
+		expect(text).toContain('1180591620717411303424');
+		expect(parseConditionsJson(text, 'cbor')).toEqual(filters);
+	});
+
+	it('reads an integer literal a double would round as a BigInt over CBOR, and refuses it over JSON', () => {
+		const text = '[{"search_attribute":"ownerId","search_type":"equals","search_value":-9007199254740993}]';
+		expect(parseConditionsJson(text, 'cbor')).toEqual([
+			{ search_attribute: 'ownerId', search_type: 'equals', search_value: -PAST_2_53 },
+		]);
+		expect(() => parseConditionsJson(text)).toThrow(
+			"-9007199254740993 can't be searched exactly over this connection, which sends searches as JSON: as a number it becomes -9007199254740992.",
+		);
+	});
+
+	// A trailing zero in the integer is no excuse: 2^54 + 6 rounds to 2^54 + 8, whose first 16 digits are the same.
+	it.each([
+		['9007199254740993.0', PAST_2_53],
+		['9007199254740993e0', PAST_2_53],
+		['9.007199254740993e15', PAST_2_53],
+		['90071992547409930e-1', PAST_2_53],
+		['18014398509481990.0', 2n ** 54n + 6n],
+		['1801439850948199e1', 2n ** 54n + 6n],
+		['90071992547409940.0', 90071992547409940n],
+		['100000000000000000000000.0', 10n ** 23n],
+		['100000000000000000000000e0', 10n ** 23n],
+		['1e23', 10n ** 23n],
+		['18446744073709552000e0', 18446744073709552000n],
+		['1.5e300', 15n * 10n ** 299n],
+	])('reads %s as the integer it writes, not the double next to it', (written, integer) => {
+		const text = `[{"search_attribute":"ownerId","search_type":"equals","search_value":${written}}]`;
+		expect(parseConditionsJson(text, 'cbor')[0]).toMatchObject({ search_value: integer });
+		expect(() => parseConditionsJson(text, 'json')).toThrow(`${integer} can't be searched exactly`);
+	});
+
+	it('keeps a decimal or exponent form a double holds exactly, and refuses a fraction', () => {
+		const filter = (written: string) =>
+			`[{"search_attribute":"price","search_type":"equals","search_value":${written}}]`;
+		expect(parseConditionsJson(filter('9007199254740992.0'), 'json')[0]).toMatchObject({ search_value: 2 ** 53 });
+		expect(parseConditionsJson(filter('1e21'), 'json')[0]).toMatchObject({ search_value: 1e21 });
+		// The double 1e23 is written as its exact digits, so it reads back as that double, not as 10^23.
+		const double = [{ search_attribute: 'p', search_type: 'equals' as const, search_value: 1e23 }];
+		expect(conditionsToJson(double)).toContain('99999999999999991611392');
+		expect(parseConditionsJson(conditionsToJson(double))).toEqual(double);
+		expect(() => parseConditionsJson(filter('9007199254740992.5'), 'cbor')).toThrow(
+			"9007199254740992.5 can't be searched exactly: a number keeps about 16 digits.",
+		);
+	});
+
+	it('reads an integer past the largest double from its digits', () => {
+		const huge = 10n ** 400n;
+		const text = conditionsToJson([{ search_attribute: 'ownerId', search_type: 'equals', search_value: huge }]);
+		expect(parseConditionsJson(text, 'cbor')[0]).toMatchObject({ search_value: huge });
+		expect(() => parseConditionsJson(text, 'json')).toThrow("a number can't hold it");
+		expect(() => parseConditionsJson(text.replace(String(huge), '1e400'), 'cbor')).toThrow('needs a finite number');
+	});
+
+	it('refuses a number from 2^53 up where the browser gives the reviver no source text', () => {
+		const parse = JSON.parse;
+		const spy = vi.spyOn(JSON, 'parse').mockImplementation((
+			text: string,
+			reviver?: (k: string, v: unknown) => unknown,
+		) => parse(text, reviver && ((key, value) => reviver(key, value))));
+		try {
+			expect(() =>
+				parseConditionsJson('[{"search_attribute":"n","search_type":"equals","search_value":9007199254740992}]', 'cbor')
+			).toThrow("This browser can't read a number from 2^53 up out of JSON exactly. Enter it in the builder.");
+			expect(parseConditionsJson('[{"search_attribute":"n","search_type":"equals","search_value":9007199254740991}]'))
+				.toHaveLength(1);
+		} finally {
+			spy.mockRestore();
+		}
 	});
 });

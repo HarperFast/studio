@@ -213,6 +213,12 @@
 	--input: var(--grey);
 }
 
+/* The surface above is the border colour, so a border inside the dialog needs another. Set on the
+ * children so the dialog's own frame keeps the theme's. */
+.dark .pricing-dialog > * {
+	--border: var(--grey);
+}
+
 .dark [data-slot="dialog-overlay"]:has(+ .pricing-dialog) {
 	background-color: color-mix(in srgb, var(--black-dark) 45%, transparent);
 }

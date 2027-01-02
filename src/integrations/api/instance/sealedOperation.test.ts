@@ -364,7 +364,7 @@ describe(runSealedOperation, () => {
 			body: { message: 'added', replicated: [{ node: 'ins-2', status: 'failed', reason: 'peer down' }] },
 		});
 
-		await expect(runSealedOperation({ instanceClient, op, key })).rejects.toMatch(/Failed to replicate/);
+		await expect(runSealedOperation({ instanceClient, op, key })).rejects.toThrow(/Failed to replicate/);
 	});
 
 	it.each([

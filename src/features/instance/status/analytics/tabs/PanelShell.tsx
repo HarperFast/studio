@@ -31,8 +31,8 @@ interface PanelCardProps {
 
 /** Shared analytics-panel chrome: a Card with title/description header, the
  *  expand/copy/download action row, and a capture ref wrapping the body so
- *  exports grab only the chart — not the header's action icons. Used by
- *  MetricPanel and ConnectionsPanel so the two can't drift. */
+ *  exports grab only the chart — not the header's action icons. Shared so
+ *  the analytics panels can't drift. */
 export function PanelCard({
 	title,
 	description,

@@ -16,6 +16,7 @@ import {
 	isRenaming,
 } from '@/features/instance/applications/lib/editorSaveInterlock';
 import { parseReadMe } from '@/features/instance/applications/lib/parseReadMe';
+import { invalidateComponentSchemas, isSchemaFile } from '@/features/instance/databases/functions/schemaRelationships';
 import { useInstanceOperationPermission } from '@/hooks/useInstanceOperationPermission';
 import { useSessionStorage } from '@/hooks/useSessionStorage';
 import {
@@ -127,6 +128,7 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 		if (signedOut()) {
 			throw refusal();
 		}
+		void invalidateComponentSchemas(queryClient);
 		const tree = await queryClient.fetchQuery({ ...getComponentsQueryOptions(instanceParams), networkMode: 'online' });
 		if (signedOut()) {
 			throw refusal();
@@ -168,17 +170,15 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 	useEffect(() => {
 		if (open?.length) {
 			// ./schema.graphql?AddSchemaTable=true
-			const openParts = open.split('?');
-			const ref = openParts[0];
-			const action = openParts[1];
+			// ./schemas?ShowAddDirectoryOrFileModalType=file (the app template READMEs in create-harper)
+			const [ref, ...rest] = open.split('?');
+			const action = rest.join('?');
 			const refParts = ref.split('/');
 
-			if (action) {
-				const actionParts = action.split('=');
-				setWatchedValue(
-					actionParts[0] as any,
-					actionParts[1] === 'true' ? true : actionParts[1] === 'false' ? false : actionParts[1],
-				);
+			if (action === 'AddSchemaTable=true') {
+				setWatchedValue('AddSchemaTable', true);
+			} else if (action === 'ShowAddDirectoryOrFileModalType=file') {
+				setWatchedValue('ShowAddDirectoryOrFileModalType', 'file');
 			}
 			setExpandedItems(expandedItems => {
 				const expansion = new Set(expandedItems);
@@ -283,7 +283,12 @@ export function EditorViewProvider({ children }: PropsWithChildren) {
 			return holdForSave(
 				request.entityId,
 				`${request.project}/${request.file}`,
-				async () => sessionEnded() ? notSent : setComponentFile(request),
+				async () =>
+					sessionEnded() ? notSent : setComponentFile(request).finally(() => {
+						if (isSchemaFile(request.file)) {
+							void invalidateComponentSchemas(queryClient);
+						}
+					}),
 			);
 		},
 		onSuccess: settleSave,

@@ -108,6 +108,7 @@ class AuthStore {
 	private readonly unremovedSignInMarkers = new Map<string, string | null>();
 	// Bumped by every sign-in, so a check can tell its answer is about one that has since been replaced.
 	private readonly signInRevisions = new Map<EntityIds, number>();
+	private readonly signInSweeps = new Map<EntityIds, number>();
 	private readonly potentiallyAuthenticated: Record<EntityIds, AuthenticatedConnectionKey>;
 	// The cluster of each sign-in this tab holds, loaded ones included, kept when another tab removes it from storage.
 	// Another tab's sign-ins are read from storage.
@@ -411,6 +412,7 @@ class AuthStore {
 			if (!this.allConnections[id]?.user) {
 				// A page mounted at the sign-out kept its reads past that sweep; they are inactive by now.
 				removeEntityQueries(queryClient, id);
+				this.signInSweeps.set(id, (this.signInSweeps.get(id) ?? 0) + 1);
 			}
 			this.signInRevisions.set(id, (this.signInRevisions.get(id) ?? 0) + 1);
 			this.holdSignInCluster(id, clusterId);
@@ -531,12 +533,25 @@ class AuthStore {
 		return this.signInRevisions.get(id) ?? 0;
 	}
 
+	/** Moves on every sign-in over no user, which always replaces the entity's connection, so the router runs its loads again. */
+	public getSignInSweepGeneration(id: EntityIds): number {
+		return this.signInSweeps.get(id) ?? 0;
+	}
+
 	/**
 	 * Moves on every sign-out of `id`, and of everything. An auth resolution reads it before its first
 	 * await and commits only if it has not moved, so a result that outlived its session is dropped.
 	 */
 	public getSignOutGeneration(id: EntityIds): number {
 		return (this.signOutGenerations.get(id) ?? 0) + (this.signOutGenerations.get('*') ?? 0);
+	}
+
+	/**
+	 * Differs after a sign-out of `id` in this tab or another, where the generation above is this tab's own. Two tabs
+	 * signing out at the same instant can lose one.
+	 */
+	public getSignOutMark(id: EntityIds): string {
+		return `${this.getSignOutGeneration(id)}:${this.getExplorerAuthEpoch(id)}`;
 	}
 
 	private bumpSignOutGeneration(id: EntityIds | '*'): void {
@@ -564,19 +579,12 @@ class AuthStore {
 	}
 
 	/**
-	 * True when operations for this id go straight to the instance (Basic auth, a direct
-	 * operation-token Bearer, or a non-Fabric-Connect direct URL) rather than through the
+	 * True when operations for this id go straight to the instance rather than through the
 	 * central-manager proxy. The proxy buffers `text/event-stream`, so only direct
 	 * connections can consume SSE live — callers gate streaming features on this.
 	 */
 	public isDirectConnection(id: EntityIds): boolean {
-		// A direct operation token always streams straight from the instance. Otherwise it's
-		// direct only when Fabric Connect isn't in play — when the flag is set with no token,
-		// operations route through the buffering proxy (proxy wins, mirroring getInstanceClient).
-		if (this.getOperationToken(id)) {
-			return true;
-		}
-		return !this.checkForFabricConnect(id);
+		return !connectsThroughProxy(id);
 	}
 
 	/**
@@ -875,7 +883,11 @@ class AuthStore {
 		await Promise.all(logouts);
 	}
 
-	private buildLogoutClient(entityId: EntityIds, operationsUrl?: string): ReturnType<typeof getInstanceClient> | null {
+	/**
+	 * A client for one best-effort `logout`: a short timeout, no retries, and a stored credential only for its own URL.
+	 * Null for the app sign-in, for a sign-in reached through the proxy, or when building one fails. Never throws.
+	 */
+	public buildLogoutClient(entityId: EntityIds, operationsUrl?: string): ReturnType<typeof getInstanceClient> | null {
 		if (entityId === OverallAppSignIn) {
 			return null;
 		}

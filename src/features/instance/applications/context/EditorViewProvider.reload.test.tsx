@@ -89,4 +89,21 @@ describe('EditorViewProvider reloadRootEntries', () => {
 
 		await expect(reload).rejects.toThrow('Signed out');
 	});
+
+	it("marks Browse's schemas stale, since they are read from the files a reload follows a change to", async () => {
+		const { queryClient, result } = await renderEditor();
+		const schemaKeys = ['component-schemas', 'schema-relationships', 'schema-table-files'].map(name => [
+			'instance-1',
+			name,
+		]);
+		schemaKeys.forEach(schemaKey => queryClient.setQueryData(schemaKey, {}));
+
+		await result.current.reloadRootEntries();
+
+		expect(schemaKeys.map(schemaKey => queryClient.getQueryState(schemaKey)?.isInvalidated)).toEqual([
+			true,
+			true,
+			true,
+		]);
+	});
 });

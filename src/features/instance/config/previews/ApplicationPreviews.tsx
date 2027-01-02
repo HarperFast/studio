@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { useInstanceClientIdParams } from '@/config/useInstanceClient';
 import { PageNotice } from '@/features/instance/config/PageNotice';
+import { invalidateComponentSchemas } from '@/features/instance/databases/functions/schemaRelationships';
 import { APIDirectoryEntry } from '@/integrations/api/instance/applications/getComponents';
 import {
 	DisablePreviewsResponse,
@@ -77,6 +78,7 @@ export function ApplicationPreviews(
 				unanswered,
 			});
 		} finally {
+			void invalidateComponentSchemas(queryClient);
 			// Refetched on failure too: a partial disable has revoked the identity, and that is what the page has to show.
 			await Promise.all([
 				refetch(),

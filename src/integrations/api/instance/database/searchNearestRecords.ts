@@ -10,6 +10,7 @@
  * query (HarperFast/harper#4498).
  */
 import { InstanceClientConfig } from '@/config/instanceClientConfig';
+import { postOperation, recordEncodingFor } from '@/integrations/api/instance/database/recordEncoding';
 import { throwIfStreamFailed } from '@/integrations/api/instance/database/searchStreamError';
 import { wasAReleasedBeforeB } from '@/lib/string/wasAReleasedBeforeB';
 
@@ -66,7 +67,10 @@ export function buildNearestRecordsRequest(
 export async function searchNearestRecords(
 	{ instanceClient, ...params }: NearestRecordsParams,
 ): Promise<NearestRecord[]> {
-	const { data } = await instanceClient.post<unknown>('/', buildNearestRecordsRequest(params), {
+	// CBOR where the connection allows, so a key past 2^53 comes back exact. The answer holds only the key,
+	// `$distance` and `String` attributes, never a Blob a CBOR answer can't carry (harper#127).
+	const encoding = recordEncodingFor(instanceClient);
+	const { data } = await postOperation<unknown>(instanceClient, buildNearestRecordsRequest(params), encoding, {
 		// Someone is waiting on this answer and can search again, so a gateway error isn't replayed.
 		skipGatewayRetry: true,
 	});

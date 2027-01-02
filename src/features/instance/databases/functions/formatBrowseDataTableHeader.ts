@@ -5,6 +5,7 @@ import { filterSyntaxHint } from '@/features/instance/databases/functions/filter
 import { formatCellValue } from '@/features/instance/databases/functions/formatCellValue';
 import { RelationshipAttributeInfo } from '@/features/instance/databases/functions/relationshipAttributes';
 import { InstanceAttribute, InstanceTable } from '@/integrations/api/api.patch';
+import type { RecordEncoding } from '@/integrations/api/instance/database/recordEncoding';
 import { CellContext, ColumnDef } from '@/lib/table';
 import { CellData, RowData, TableFeatures } from '@tanstack/react-table';
 import { createElement } from 'react';
@@ -31,6 +32,7 @@ export function formatBrowseDataTableHeader(
 	instanceTable?: InstanceTable,
 	relationshipInfoMap: Record<string, RelationshipAttributeInfo> = {},
 	extraAttributes: readonly ExtraRecordAttribute[] = [],
+	pageEncoding: RecordEncoding = 'json',
 ): {
 	dataTableColumns: Array<ColumnDef<Record<string, unknown>>>;
 	primaryKey: string;
@@ -56,6 +58,7 @@ export function formatBrowseDataTableHeader(
 				record: context.row.original,
 				primaryKey,
 				info,
+				pageEncoding,
 			});
 
 	for (let i = attributes.length - 1; i >= 0; i--) {

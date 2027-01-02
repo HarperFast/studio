@@ -3,7 +3,7 @@ import { useInstanceClient, useInstanceClientIdParams } from '@/config/useInstan
 import { OverallAppSignIn } from '@/features/auth/store/authStore';
 import { AccessVerdict, checkExtensionAccess } from '@/features/instance/extensions/access';
 import { createHarperDataSource, ExtensionDataSource } from '@/features/instance/extensions/dataSource';
-import { ResolvedExtensionPage, resolveExtensionPages } from '@/features/instance/extensions/manifest';
+import { pageApplication, ResolvedExtensionPage, resolveExtensionPages } from '@/features/instance/extensions/manifest';
 import {
 	EMPTY_STUDIO_CONFIGURATION,
 	StudioConfiguration,
@@ -105,10 +105,26 @@ export function useVisibleExtensionPages(placement: ResolvedExtensionPage['place
 			pages
 				.filter((page) => page.placement === placement && page.verdict.allowed)
 				.sort((a, b) =>
-					(a.application ?? a.component).localeCompare(b.application ?? b.component)
+					pageApplication(a).localeCompare(pageApplication(b))
 					|| a.component.localeCompare(b.component)
 				),
 		[pages, placement],
+	);
+}
+
+/**
+ * The pages one app adds, in both placements: its own first (an app's component is a prefix of its plugins'),
+ * then each plugin's by name, each component's in the order it declares them. Pages the viewer's role can't
+ * open are kept, since each says why when opened.
+ */
+export function useApplicationExtensionPages(application: string | undefined): PlacedExtensionPage[] {
+	const pages = useExtensionPages();
+	return useMemo(
+		() =>
+			pages
+				.filter((page) => application !== undefined && pageApplication(page) === application)
+				.sort((a, b) => a.component.localeCompare(b.component)),
+		[pages, application],
 	);
 }
 

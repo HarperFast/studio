@@ -16,11 +16,7 @@ import { Suspense, useCallback, useMemo, useState } from 'react';
 
 export function ConfigUsersIndex() {
 	const navigate = useNavigate();
-	const { instanceId, clusterId, username }: {
-		instanceId?: string;
-		clusterId?: string;
-		username?: string;
-	} = useParams({ strict: false });
+	const { username }: { username?: string } = useParams({ strict: false });
 	const instanceParams = useInstanceClientIdParams();
 	const {
 		data: localUsers,
@@ -114,8 +110,6 @@ export function ConfigUsersIndex() {
 			{isEditModalOpen && (
 				<EditUserModal
 					key={selectedUser.username}
-					instanceId={instanceId}
-					clusterId={clusterId}
 					closeModal={closeEditModal}
 					data={selectedUser}
 					users={localUsers}

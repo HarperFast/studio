@@ -62,4 +62,19 @@ describe("the assistant's dropComponentFile tool", () => {
 
 		expect(queryClient.getQueryState(['get_configuration', 'ins-1'])?.isInvalidated).toBe(true);
 	});
+
+	it.each([
+		['answered', () => vi.mocked(dropComponent).mockResolvedValue({ message: 'Successfully dropped' })],
+		[
+			'failed, since it may still have happened',
+			() => vi.mocked(dropComponent).mockRejectedValue(new Error('timeout')),
+		],
+	])("marks Browse's schemas stale after a drop, %s", async (_, settle) => {
+		settle();
+		queryClient.setQueryData(['ins-1', 'component-schemas'], []);
+
+		await drop('app/schema.graphql');
+
+		await vi.waitFor(() => expect(queryClient.getQueryState(['ins-1', 'component-schemas'])?.isInvalidated).toBe(true));
+	});
 });

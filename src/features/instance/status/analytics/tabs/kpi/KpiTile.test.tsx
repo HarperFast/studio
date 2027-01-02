@@ -24,6 +24,7 @@ interface PostBody {
 	metric: string;
 	start_time: number;
 	end_time: number;
+	bucket_ms?: number;
 }
 
 function makeInstanceParams(
@@ -37,7 +38,14 @@ function makeInstanceParams(
 	};
 }
 
-function makeWrapper(instanceParams: InstanceClientIdConfig & InstanceTypeConfig): {
+function makeWrapper(
+	instanceParams: InstanceClientIdConfig & InstanceTypeConfig,
+	window: { startTime: number; endTime: number; bucketMs: number } = {
+		startTime: START,
+		endTime: END,
+		bucketMs: BUCKET,
+	},
+): {
 	Wrapper: ({ children }: { children: ReactNode }) => ReactNode;
 	client: QueryClient;
 } {
@@ -46,8 +54,8 @@ function makeWrapper(instanceParams: InstanceClientIdConfig & InstanceTypeConfig
 		<QueryClientProvider client={client}>
 			<AnalyticsProvider
 				value={{
-					timeRange: { startTime: START, endTime: END },
-					bucketMs: BUCKET,
+					timeRange: { startTime: window.startTime, endTime: window.endTime },
+					bucketMs: window.bucketMs,
 					instanceParams,
 				}}
 			>
@@ -126,7 +134,11 @@ describe('KpiTile', () => {
 		render(<KpiTile def={durationTile} />, { wrapper: Wrapper });
 		await waitFor(() => expect(screen.getByText('20 ms')).toBeTruthy());
 
-		const keys = client.getQueryCache().getAll().map((q) => JSON.stringify(q.queryKey));
+		// Queries that fetched: the newest-rows query (useNewestRows) is also in
+		// the cache, disabled, because these rows are not bucketed.
+		const keys = client.getQueryCache().getAll()
+			.filter((q) => q.state.dataUpdateCount > 0)
+			.map((q) => JSON.stringify(q.queryKey));
 		// Exactly what MetricPanel's useAnalyticsRecords would key for this
 		// metric + window — byte-identical, so react-query dedupes the POST.
 		const panelKey = JSON.stringify(
@@ -321,5 +333,88 @@ describe('KpiStrip', () => {
 		// 5 metrics × (current + previous window) POSTs, nothing more.
 		const post = params.instanceClient.post as unknown as ReturnType<typeof vi.fn>;
 		expect(post.mock.calls).toHaveLength(KPI_TILES.length * 2);
+	});
+});
+
+// Harper 5.5 averages each bucket's rows (harper#5181). A 6.5 h window at 1 h
+// buckets: the newest bucket is half an hour of readings averaged to 30 ms,
+// while the newest reading is 80 ms.
+describe('KpiTile on Harper that averages buckets', () => {
+	const MIN = 60_000;
+	const HOUR = 60 * MIN;
+	const W = { startTime: 100 * HOUR, endTime: 106 * HOUR + 30 * MIN, bucketMs: HOUR };
+
+	function bucketRow(start: number, bucketRows: number) {
+		return {
+			id: start,
+			time: Math.min(start + HOUR, W.endTime) - MIN,
+			node: 'n1',
+			period: MIN,
+			path: '/a',
+			count: 100,
+			p95: 30,
+			bucketRows,
+		};
+	}
+	const bucketed = (bucketRows: number) =>
+		Array.from({ length: 7 }, (_, k) => bucketRow(W.startTime + k * HOUR, k === 6 ? 30 : bucketRows));
+	const NEWEST = [
+		{ id: W.endTime - 2 * MIN, time: W.endTime - 2 * MIN, node: 'n1', period: MIN, path: '/a', count: 100, p95: 45 },
+		{ id: W.endTime - MIN, time: W.endTime - MIN, node: 'n1', period: MIN, path: '/a', count: 100, p95: 80 },
+	];
+
+	/** Window and previous-window POSTs carry bucket_ms; the newest-rows POST does not. */
+	function handler(newest: () => unknown[] | Promise<unknown[]>, rows = bucketed(60)) {
+		return (body: PostBody) => (body.bucket_ms ? rows : newest());
+	}
+	const posts = (params: InstanceClientIdConfig & InstanceTypeConfig) =>
+		(params.instanceClient.post as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1] as PostBody);
+
+	it('reads the headline from the newest raw rows, fetched over the last 15 minutes', async () => {
+		const params = makeInstanceParams(handler(() => NEWEST));
+		const { Wrapper } = makeWrapper(params, W);
+		render(<KpiTile def={durationTile} />, { wrapper: Wrapper });
+
+		await waitFor(() => expect(screen.getByText('80 ms')).toBeTruthy());
+		const raw = posts(params).filter((b) => !b.bucket_ms);
+		expect(raw).toEqual([
+			expect.objectContaining({ metric: durationTile.metric, start_time: W.endTime - 15 * MIN, end_time: W.endTime }),
+		]);
+	});
+
+	it('falls back to the newest bucket when the newest stretch recorded nothing', async () => {
+		const params = makeInstanceParams(handler(() => []));
+		const { Wrapper } = makeWrapper(params, W);
+		render(<KpiTile def={durationTile} />, { wrapper: Wrapper });
+
+		await waitFor(() => expect(screen.getByText('30 ms')).toBeTruthy());
+	});
+
+	it('falls back to the newest bucket when the newest-rows fetch fails', async () => {
+		const params = makeInstanceParams(handler(() => Promise.reject(new Error('boom'))));
+		const { Wrapper } = makeWrapper(params, W);
+		render(<KpiTile def={durationTile} />, { wrapper: Wrapper });
+
+		await waitFor(() => expect(screen.getByText('30 ms')).toBeTruthy());
+	});
+
+	it('keeps the skeleton, never the bucket average, while the newest rows are in flight', async () => {
+		const params = makeInstanceParams(handler(() => new Promise<unknown[]>(() => {})));
+		const { Wrapper } = makeWrapper(params, W);
+		render(<KpiTile def={durationTile} />, { wrapper: Wrapper });
+
+		await waitFor(() => expect(posts(params).some((b) => !b.bucket_ms)).toBe(true));
+		expect(screen.getByRole('status').getAttribute('aria-label')).toBe(`Loading ${durationTile.label}`);
+		expect(screen.queryByText('30 ms')).toBeNull();
+	});
+
+	it('adds no request when no bucket folded more than one row', async () => {
+		const params = makeInstanceParams(handler(() => NEWEST, bucketed(1).slice(0, 6)));
+		const { Wrapper } = makeWrapper(params, W);
+		render(<KpiTile def={durationTile} />, { wrapper: Wrapper });
+
+		await waitFor(() => expect(screen.getByText('30 ms')).toBeTruthy());
+		expect(posts(params).filter((b) => !b.bucket_ms)).toHaveLength(0);
+		expect(posts(params)).toHaveLength(2);
 	});
 });

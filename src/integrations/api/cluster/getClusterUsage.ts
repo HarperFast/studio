@@ -29,6 +29,20 @@ export interface UsageMetrics {
 
 export type UsageMetricKey = keyof UsageMetrics;
 
+/** What ran a block out: its most-used meter and when it was spent, inferred by the server. */
+export interface OverageCause {
+	metric: UsageMetricKey | null;
+	ranOutAt: string | null;
+}
+
+export interface TopUp {
+	createdAt: string | null;
+	usedShare: number;
+	chargeUsd: number;
+	/** The block spent just before it was minted; null when unknown. Absent from a server that predates it. */
+	cause?: OverageCause | null;
+}
+
 /**
  * One throughput ceiling: a metered value minus `used`, sharing its exact three states — a finite
  * `limit`, `unlimited` (the plan grants no ceiling), or `!limitKnown`, rendered "—". Deriving it from
@@ -106,9 +120,11 @@ export interface ClusterUsageRegion {
 	/** When the first of them was minted. */
 	overageSince?: string | null;
 	/** The meter that ran the plan's allowance out, and when; null without overage. */
-	overageCause?: { metric: UsageMetricKey | null; ranOutAt: string | null } | null;
+	overageCause?: OverageCause | null;
+	/** The newest top-up's cause; null when unknown. Absent from a server that predates it. */
+	latestOverageCause?: OverageCause | null;
 	/** Each top-up in mint order: the share of it used and its charge, which sum to `overageUsd`. */
-	topUps?: Array<{ createdAt: string | null; usedShare: number; chargeUsd: number }>;
+	topUps?: TopUp[];
 	rateLimits: UsageRateLimits | null;
 	resourcesPerInstance: UsageResourcesPerInstance | null;
 }
