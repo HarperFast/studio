@@ -72,7 +72,7 @@ afterEach(() => {
 	resetPendingPresetSetupsForTests();
 });
 
-async function createAdminUser(fields: { preset?: string; instances?: unknown[] } = {}) {
+async function createAdminUser(fields: { preset?: string; instances?: unknown[] } = {}, username?: string) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	client.setQueryData(['clu-1'], { ...cluster, ...fields });
 	render(
@@ -81,6 +81,9 @@ async function createAdminUser(fields: { preset?: string; instances?: unknown[] 
 		</QueryClientProvider>,
 	);
 	await waitFor(() => expect(screen.getByLabelText('Confirm Password')).toBeTruthy());
+	if (username !== undefined) {
+		fireEvent.change(screen.getByLabelText('Username'), { target: { value: username } });
+	}
 	fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a-strong-password-1' } });
 	fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: 'a-strong-password-1' } });
 	fireEvent.click(screen.getByRole('button', { name: 'Create Admin User' }));
@@ -93,6 +96,12 @@ describe(FinishSetup, () => {
 		await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(1));
 		expect(toastSuccess).toHaveBeenCalledWith("Admin user created. You're now signed in to your cluster.");
 		expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ id: 'clu-1' }), newAdmin);
+	});
+
+	it.each(['HDB_ADMIN', 'hdb_admin', ' Hdb_Admin '])('refuses %j as the admin username', async (username) => {
+		await createAdminUser({}, username);
+		await waitFor(() => expect(screen.getByText("HDB_ADMIN can't be used. Choose another username.")).toBeTruthy());
+		expect(mutate).not.toHaveBeenCalled();
 	});
 
 	it('says to connect when setup finished but could not connect again', async () => {

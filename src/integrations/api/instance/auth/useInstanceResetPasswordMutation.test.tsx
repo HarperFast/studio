@@ -182,9 +182,16 @@ class SealedNode {
 				return { status: 200, body: { message: 'updated' } };
 			}
 			case 'drop_user':
-				if (!this.users.delete(username)) {
+				if (!this.users.has(username)) {
 					return { status: 404, body: { error: `User ${username} does not exist` } };
 				}
+				if (![...this.users].some(([name, user]) => name !== username && user.superUser && user.active)) {
+					return {
+						status: 409,
+						body: { error: 'Rejected: this change would leave the instance with no active super_user.' },
+					};
+				}
+				this.users.delete(username);
 				return { status: 200, body: { message: `${username} successfully deleted` } };
 			case 'list_users':
 				return {
@@ -302,13 +309,6 @@ describe(useInstanceResetPasswordMutation, () => {
 		expect(user?.username).toBe(OWNER);
 	});
 
-	it('resolves to the default admin when that is the user whose password was set', async () => {
-		const { user } = await resetPassword(defaultClusterUsername);
-		expect(onInstanceLoginSubmit).toHaveBeenCalledTimes(1);
-		expect(onDeleteUser).not.toHaveBeenCalled();
-		expect(user?.username).toBe(defaultClusterUsername);
-	});
-
 	it('writes nothing when the cluster is signed out while setup reads the user list', async () => {
 		vi.mocked(getListUsers).mockImplementationOnce(async () => {
 			authStore.signOutLocally('clu-1');
@@ -354,13 +354,10 @@ describe(useInstanceResetPasswordMutation, () => {
 			expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
 		});
 
-		it.each([
-			['a new username', OWNER],
-			['the setup account', defaultClusterUsername],
-		])('refuses %s beside it, changing nothing', async (_, desiredUsername) => {
+		it('refuses a new username beside it, changing nothing', async () => {
 			vi.mocked(getListUsers).mockResolvedValue([localUser(defaultClusterUsername), localUser(EARLIER)]);
 
-			await expect(resetPassword(desiredUsername)).rejects.toThrow(
+			await expect(resetPassword(OWNER)).rejects.toThrow(
 				`this cluster's admin user is already "${EARLIER}". Enter that username to finish.`,
 			);
 
@@ -732,7 +729,14 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		const { user } = await sealed(OWNER);
 
 		expect(user?.username).toBe(OWNER);
-		expect(sealedNode.operations).toEqual(['list_users', 'add_user', 'create_authentication_tokens', 'drop_user']);
+		expect(sealedNode.operations).toEqual([
+			'list_users',
+			'add_user',
+			'create_authentication_tokens',
+			'list_users',
+			'drop_user',
+			'list_users',
+		]);
 		expect(vi.mocked(resetPasswordUpdater).mock.invocationCallOrder[0]).toBeGreaterThan(
 			runSealedOperation.mock.invocationCallOrder.at(-1)!,
 		);
@@ -743,7 +747,9 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 			{ operation: 'list_users' },
 			{ operation: 'add_user', username: OWNER, password: 'new-password', role: 'super_user', active: true },
 			{ operation: 'create_authentication_tokens', username: OWNER, password: 'new-password' },
+			{ operation: 'list_users' },
 			{ operation: 'drop_user', username: defaultClusterUsername },
+			{ operation: 'list_users' },
 		]);
 		expect(runSealedOperation.mock.calls[0][0]).toMatchObject({ key: CLUSTER_KEY });
 		for (const [params] of runSealedOperation.mock.calls) {
@@ -758,24 +764,20 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		expectNothingDirect();
 	});
 
-	it('sets the password of the provisioning account instead when the form names it, and drops nothing', async () => {
-		const { user } = await sealed(defaultClusterUsername);
-
-		expect(user?.username).toBe(defaultClusterUsername);
-		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens']);
-		expect(runSealedOperation.mock.calls.every(([params]) => params.mode === 'fields')).toBe(true);
-		expect(sealedNode.users.get(defaultClusterUsername)?.password).toBe('new-password');
-		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
-		expectNothingDirect();
-	});
-
 	it('adopts an admin an earlier attempt created, once it is an active super user', async () => {
 		sealedNode.users.set(OWNER, { password: 'first-password', superUser: true, active: true });
 
 		const { user } = await sealed(OWNER);
 
 		expect(user?.username).toBe(OWNER);
-		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens', 'drop_user']);
+		expect(sealedNode.operations).toEqual([
+			'list_users',
+			'alter_user',
+			'create_authentication_tokens',
+			'list_users',
+			'drop_user',
+			'list_users',
+		]);
 		expect(sealedNode.users.get(OWNER)?.password).toBe('new-password');
 		expect(runSealedOperation.mock.calls.every(([params]) => params.mode === 'fields')).toBe(true);
 		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
@@ -801,26 +803,141 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		const { user } = await sealed(OWNER);
 
 		expect(user?.username).toBe(OWNER);
-		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens', 'drop_user']);
+		expect(sealedNode.operations).toEqual([
+			'list_users',
+			'alter_user',
+			'create_authentication_tokens',
+			'list_users',
+		]);
 		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
 	});
 
 	it.each([
-		['the provisioning account is still there', () => {}],
-		['the provisioning account is already gone', () => sealedNode.users.delete(defaultClusterUsername)],
-	])(
-		'refuses to add a second admin when an earlier attempt left one under another name and %s',
-		async (_, arrange) => {
+		['the setup account under any name', () => {
+			sealedNode.users.delete(defaultClusterUsername);
+			sealedNode.users.set(`q'W"e\\r#{t}%y&u`, { superUser: true, active: true });
+		}],
+		["an earlier attempt's admin and the setup account", () => {
 			sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
-			arrange();
+		}],
+		["only an earlier attempt's admins, one inactive", () => {
+			sealedNode.users.delete(defaultClusterUsername);
+			sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
+			sealedNode.users.set('bob@example.com', { password: 'bob', superUser: true, active: false });
+		}],
+	])("leaves the form's admin as the only super user when the cluster holds %s", async (_, arrange) => {
+		arrange();
+		sealedNode.users.set('app', { password: 'app', superUser: false, active: true });
+		const others = [...sealedNode.users].filter(([, { superUser }]) => superUser).length;
 
-			await expect(sealed(OWNER)).rejects.toThrow(`admin user is already "alice@example.com"`);
+		const { user } = await sealed(OWNER);
 
-			expect(sealedNode.operations).toEqual(['list_users']);
-			expect(sealedNode.users.has(OWNER)).toBe(false);
-			expect(resetPasswordUpdater).not.toHaveBeenCalled();
-		},
-	);
+		expect(user?.username).toBe(OWNER);
+		expect(sealedNode.operations).toEqual([
+			'list_users',
+			'add_user',
+			'create_authentication_tokens',
+			'list_users',
+			...Array.from({ length: others }, () => 'drop_user'),
+			'list_users',
+		]);
+		expect([...sealedNode.users.keys()].sort()).toEqual(['app', OWNER].sort());
+		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
+	});
+
+	it('deletes nobody when the user list does not show the new admin', async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			const result = await sealedNode.run(params);
+			return params.op.operation === 'list_users' ? { status: 200, body: [localUser(defaultClusterUsername)] } : result;
+		});
+
+		await expect(sealed(OWNER)).rejects.toThrow("doesn't show the new admin");
+
+		expect(sealedNode.operations).not.toContain('drop_user');
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+	});
+
+	it('carries on past a super user another attempt deletes first', async () => {
+		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			if (params.op.operation === 'drop_user') {
+				sealedNode.users.delete(defaultClusterUsername);
+			}
+			return sealedNode.run(params);
+		});
+
+		await sealed(OWNER);
+
+		expect([...sealedNode.users.keys()]).toEqual([OWNER]);
+		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not finish when Harper refuses to delete the last super user', async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			if (params.op.operation === 'drop_user') {
+				sealedNode.users = new Map([['rival@example.com', { password: 'rival', superUser: true, active: true }]]);
+				params = { ...params, op: { ...params.op, username: 'rival@example.com' } };
+			}
+			return sealedNode.run(params);
+		});
+
+		await expect(sealed(OWNER)).rejects.toThrow('no active super_user');
+
+		expect([...sealedNode.users.keys()]).toEqual(['rival@example.com']);
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+	});
+
+	// Harper's last-super-user check and its delete are separate steps, so two deletes at once both pass the check.
+	it('does not finish when another setup deleted its admin at the same time, and a retry does', async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			const result = await sealedNode.run(params);
+			if (params.op.operation === 'drop_user') {
+				sealedNode.users.delete(OWNER);
+			}
+			return result;
+		});
+
+		await expect(sealed(OWNER)).rejects.toThrow("doesn't show the new admin");
+		expect(sealedNode.users.size).toBe(0);
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+
+		runSealedOperation.mockImplementation((params: Parameters<SealedNode['run']>[0]) => sealedNode.run(params));
+		await sealed(OWNER);
+
+		expect([...sealedNode.users.keys()]).toEqual([OWNER]);
+		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
+	});
+
+	it('deletes a super user that appears while it is deleting the others', async () => {
+		let added = false;
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			const result = await sealedNode.run(params);
+			if (params.op.operation === 'drop_user' && !added) {
+				added = true;
+				sealedNode.users.set('late@example.com', { password: 'late', superUser: true, active: true });
+			}
+			return result;
+		});
+
+		await sealed(OWNER);
+
+		expect([...sealedNode.users.keys()]).toEqual([OWNER]);
+		expect(resetPasswordUpdater).toHaveBeenCalledTimes(1);
+	});
+
+	it('gives up, without finishing, when other super users keep appearing', async () => {
+		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
+			const result = await sealedNode.run(params);
+			if (params.op.operation === 'drop_user') {
+				sealedNode.users.set('again@example.com', { password: 'again', superUser: true, active: true });
+			}
+			return result;
+		});
+
+		await expect(sealed(OWNER)).rejects.toThrow('still has another super user');
+
+		expect(resetPasswordUpdater).not.toHaveBeenCalled();
+	});
 
 	it('stops before the next write when the cluster is signed out partway, so a retry resumes from there', async () => {
 		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
@@ -846,14 +963,6 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		expect(sealedNode.operations).toEqual([]);
 	});
 
-	it('says the provisioning account is gone rather than failing an alter when the form names it', async () => {
-		sealedNode.users.delete(defaultClusterUsername);
-
-		await expect(sealed(defaultClusterUsername)).rejects.toThrow('no HDB_ADMIN account');
-
-		expect(sealedNode.operations).toEqual(['list_users']);
-	});
-
 	it('adopts the admin an earlier attempt made when it reaches the node between the list and the add', async () => {
 		runSealedOperation.mockImplementation(async (params: Parameters<SealedNode['run']>[0]) => {
 			const result = await sealedNode.run(params);
@@ -872,7 +981,9 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 			'list_users',
 			'alter_user',
 			'create_authentication_tokens',
+			'list_users',
 			'drop_user',
+			'list_users',
 		]);
 		expect(sealedNode.users.get(OWNER)?.password).not.toBe('earlier');
 	});
@@ -891,41 +1002,20 @@ describe('sealed setup on a 5.4.0+ cluster', () => {
 		expect(sealedNode.operations).toEqual(['list_users', 'add_user', 'list_users', 'add_user']);
 	});
 
-	it('finishes with either admin when overlapping attempts left two, but adds no third', async () => {
-		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
-		sealedNode.users.set(OWNER, { password: 'earlier', superUser: true, active: true });
-
-		await expect(sealed('carol@example.com')).rejects.toThrow('admin user is already');
-		expect(sealedNode.users.has('carol@example.com')).toBe(false);
-
-		const { user } = await sealed(OWNER);
-		expect(user?.username).toBe(OWNER);
-		expect(sealedNode.users.has(defaultClusterUsername)).toBe(false);
-	});
-
-	it('is not stopped by an inactive super user another attempt left', async () => {
-		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: false });
-
-		const { user } = await sealed(OWNER);
-
-		expect(user?.username).toBe(OWNER);
-	});
-
-	it('refuses the provisioning account as the admin when an earlier attempt left another', async () => {
-		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
-
-		await expect(sealed(defaultClusterUsername)).rejects.toThrow(`admin user is already "alice@example.com"`);
-
-		expect(sealedNode.operations).toEqual(['list_users']);
-	});
-
 	it('finishes with the admin an earlier attempt left when the form names it again', async () => {
 		sealedNode.users.set('alice@example.com', { password: 'alice', superUser: true, active: true });
 
 		const { user } = await sealed('alice@example.com');
 
 		expect(user?.username).toBe('alice@example.com');
-		expect(sealedNode.operations).toEqual(['list_users', 'alter_user', 'create_authentication_tokens', 'drop_user']);
+		expect(sealedNode.operations).toEqual([
+			'list_users',
+			'alter_user',
+			'create_authentication_tokens',
+			'list_users',
+			'drop_user',
+			'list_users',
+		]);
 		expect([...sealedNode.users.keys()]).toEqual(['alice@example.com']);
 	});
 

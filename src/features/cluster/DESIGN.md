@@ -131,44 +131,46 @@ on its way, not a permission problem.
 Every write goes to one member, the leader where the record names one, through
 `getInstanceClient({ id: instanceId, forceFabricConnect: true })` as `encrypted_operation`
 ([`runSealedOperation`](../../integrations/api/instance/sealedOperation.ts), over
-[`lib/crypto/sealedOperation.ts`](../../lib/crypto/sealedOperation.ts), whose tests open what it seals with Harper's
-own reference client, copied unchanged from v5.4.0), in fields mode: central manager's proxy log shows each request's
-`operation`, `role` and `active`, so it records what setup ran, while `username` and `password` travel as sealed
-values bound to their place in the operation, and the operation text is bound to the envelope by its hash. The calls
-are `list_users`, then `add_user` (or `alter_user` when the form names `HDB_ADMIN`), then
-`create_authentication_tokens` with the typed username and password, then `drop_user HDB_ADMIN`, then the PATCH. The
-mint comes before the drop and carries the credentials on purpose: the node checks the password and names that user,
-so the tokens are the admin's whatever other super users an earlier attempt left, and a wrong password stops setup while
-the provisioning account still exists. A credential-free mint would name the node's first stored super user, which
-need not be the form's. The proxy itself runs every request as Harper's record-less `local` principal, so the browser
-connects afterwards with those tokens directly or not at all (`establishFabricConnectAuth` with `tokens`): a session
-through the proxy would be `local`'s, and setup then finishes signed out rather than report it as the admin's. That
-connection stays the admin's through token recovery too: a re-mint through the proxy names whichever super user the
-node resolves, so `authStore` pins the connection to its token's user (`subject`) and refuses a re-mint that names
-anyone else, where an ordinary connection takes whoever the proxy resolves. Only a claim or a sign-out replaces that
-connection: an ordinary connect that fails before claiming leaves it alone.
+[`lib/crypto/sealedOperation.ts`](../../lib/crypto/sealedOperation.ts), whose tests open what it seals with Harper's own
+reference client, copied unchanged from v5.4.0), in fields mode: central manager's proxy log shows each request's
+`operation`, `role` and `active`, so it records what setup ran, while `username` and `password` travel as sealed values
+bound to their place in the operation, and the operation text is bound to the envelope by its hash. The calls are
+`list_users`, then `add_user` (or `alter_user` for an admin an earlier attempt created), then
+`create_authentication_tokens` with the typed username and password, then `list_users` again and a `drop_user` for every
+other super user, then the PATCH. Setup never looks for the provisioning account by name: host-manager gives it a random
+one when central manager sends no temporary password, and nothing reports it. The mint comes before the drops and
+carries the credentials on purpose: the node checks the password and names that user, so the tokens are the admin's
+whatever other super users exist, and a wrong password stops setup while the provisioning account still exists. The
+second list must show the new admin as an active super user before anyone is deleted. A credential-free mint would name
+the node's first stored super user, which need not be the form's. The proxy itself runs every request as Harper's
+record-less `local` principal, so the browser connects afterwards with those tokens directly or not at all
+(`establishFabricConnectAuth` with `tokens`): a session through the proxy would be `local`'s, and setup then finishes
+signed out rather than report it as the admin's. That connection stays the admin's through token recovery too: a re-mint
+through the proxy names whichever super user the node resolves, so `authStore` pins the connection to its token's user
+(`subject`) and refuses a re-mint that names anyone else, where an ordinary connection takes whoever the proxy resolves.
+Only a claim or a sign-out replaces that connection: an ordinary connect that fails before claiming leaves it alone.
 
-A retry reads the cluster's state the same way, from that first `list_users`, and both paths apply one rule to it
-(`existingAdminFor`). A super user an earlier attempt created under another name stops setup from adding a new name, or
-keeping `HDB_ADMIN`, and names it: setup finishes with an admin an attempt made, never beside it, and an admin the form
-names is adopted even where overlapping attempts left two, so a retry from one browser never leaves a super user nobody
-meant to keep. That is the contract, not one admin under
-every interleaving: two setups running at once are not serialized, as on the `tempPassword` path, and neither is a retry
-sent to a new leader before an earlier attempt's admin replicated to it. Closing those needs a claim held outside the
-browser, in central manager or in a Harper setup operation. A sign-out of the cluster stops setup before its next
-request, a retried one or a key refetch included, and before the PATCH; a retry resumes from there. The form's own name,
-already there, is adopted only if it is an active super user, and `alter_user` sets the typed password; an `add_user`
-answering that the name already exists (an earlier attempt's copy arrived after the list) reads the list once more and
-adopts it the same way. A `drop_user` answering "does not exist" means an earlier attempt dropped it and never sent the
-PATCH. The node answers a timestamp outside its window with its own clock and an envelope for another key with its
-fingerprint; each is retried once, with the offset remembered for the session and the key fetched again. A sealed write
-that ran but could not return its result (`executed`), or whose answer could not be read, is reported as an unknown
-outcome, like an unanswered write, since the user may have been created or dropped all the same; a sealed read in that
-state (`list_users`), or whose request got no sealed answer, is only a failed read, which keeps the text of any
-plaintext answer the proxy or node sent instead. A sealed write the node itself answered with 502, 503 or 504 reads as
-an unknown outcome too, since Harper answers those when the worker running it exits. A node's plaintext 503 also reads
-as an unknown outcome, since the toast cannot tell it from a gateway's, though a refusal before admission ran nothing
-and is safe to retry. There is no plaintext fallback: a node without custody or a refused envelope stops setup.
+While `resetPassword` is set the cluster has no admin anyone chose to keep, so setup leaves exactly one super user: the
+form's. That covers the provisioning account, admins earlier attempts left under other names, inactive ones, and any
+super user someone added through the proxy before finishing setup. Users without `super_user` are left alone. Two setups
+running at once are not serialized, and Harper's refusal to drop the last active super user does not settle them: it
+checks and then deletes, so two drops at once can both pass and leave no admin at all. So setup lists the users again
+after the drops and sends the PATCH only once its own admin is the one super user left; otherwise the cluster stays
+pending setup and a retry adds the admin again. A retry sent to a new leader before an earlier attempt's admin
+replicated to it can still miss that admin. A sign-out of the cluster stops setup before its next request, a retried one
+or a key refetch included, and before the PATCH; a retry resumes from there. The form's own name, already there, is
+adopted only if it is an active super user, and `alter_user` sets the typed password; an `add_user` answering that the
+name already exists (an earlier attempt's copy arrived after the list) reads the list once more and adopts it the same
+way. A `drop_user` answering "does not exist" means another attempt deleted it first. The node answers a timestamp
+outside its window with its own clock and an envelope for another key with its fingerprint; each is retried once, with
+the offset remembered for the session and the key fetched again. A sealed write that ran but could not return its result
+(`executed`), or whose answer could not be read, is reported as an unknown outcome, like an unanswered write, since the
+user may have been created or dropped all the same; a sealed read in that state (`list_users`), or whose request got no
+sealed answer, is only a failed read, which keeps the text of any plaintext answer the proxy or node sent instead. A
+sealed write the node itself answered with 502, 503 or 504 reads as an unknown outcome too, since Harper answers those
+when the worker running it exits. A node's plaintext 503 also reads as an unknown outcome, since the toast cannot tell
+it from a gateway's, though a refusal before admission ran nothing and is safe to retry. There is no plaintext fallback:
+a node without custody or a refused envelope stops setup.
 
 ## A read-only connection is direct only, and its allowlist comes from its token
 
@@ -184,13 +186,21 @@ only in the token. Studio therefore takes the allowlist from the token's claims 
 reads "no allowlist" and hides every page. The claims are read, not verified: they only decide what Studio shows, and the
 instance enforces the scope it signed.
 
+## Setup does not accept `HDB_ADMIN` as the admin's name
+
+It is the setup account's name on every cluster set up with a temporary password, so it is the first one an attacker
+tries ([`finishSetupFormSchema.ts`](finishSetupFormSchema.ts), any letter case). Only the setup form refuses it: the
+Users page can still add it, and a cluster that already has one keeps it.
+
 ## An interrupted setup finishes from the admin it already created
+
+This is the `tempPassword` path; the sealed one resumes as described above.
 
 Central manager's `ResetPasswordUpdater` takes no body and only clears `resetPassword`
 ([`Cluster.js#L465-L469`](https://github.com/HarperFast/central-manager/blob/63bba08b/src/resources/cluster/Cluster.js#L465-L469)).
-So an attempt that got past `drop_user` (or `alter_user`) but not that PATCH leaves the cluster pending setup, with the
-admin already created and the temporary password refused. A retry tells that state apart only by Harper's own refusal:
-the `login` request itself answering 401. A network error or a 5xx stays an ordinary failure.
+So an attempt that got past `drop_user` but not that PATCH leaves the cluster pending setup, with the admin already
+created and the temporary password refused. A retry tells that state apart only by Harper's own refusal: the `login`
+request itself answering 401. A network error or a 5xx stays an ordinary failure.
 
 From there the form's credentials are tried first, and if they sign in as a super user of that name, only the PATCH is
 re-sent. Otherwise setup falls back to Fabric Connect, which is safe only once nothing but that admin is left to resolve
@@ -201,10 +211,11 @@ cluster out again, since setup is still pending; its logout is best effort, so t
 step's own.
 
 An attempt that stopped after `add_user` but before `drop_user` looks different: the temporary password still signs
-in. Setup reads `list_users` as `HDB_ADMIN` before writing and applies the sealed path's rule (`existingAdminFor`): the
-form's name, already an active super user, is adopted, and a new name, or keeping `HDB_ADMIN`, beside an earlier
-attempt's admin is refused and names that admin. An `add_user` answering "User … already exists" (a copy that arrived
-after the list) reads the list again and adopts it the same way. Adopting sets the typed password with `alter_user` as
+in. Setup reads `list_users` as `HDB_ADMIN` before writing. Unlike the sealed path, it only ever drops `HDB_ADMIN`, so it
+finishes with the admin an attempt made, never beside it (`existingAdminFor`): the form's name, already an active super
+user, is adopted, and a new name beside an earlier attempt's admin is refused and names that admin. An `add_user`
+answering "User … already exists" (a copy that arrived after the list) reads the list again and adopts it the same way.
+Adopting sets the typed password with `alter_user` as
 `HDB_ADMIN`, which still can, and the usual sign-in as the new admin then proves the password. It does not sign in first
 to see whether the old password matches: where the sign-in falls back to Fabric Connect, that still resolves to
 `HDB_ADMIN` and could not confirm the admin. Then it drops `HDB_ADMIN` and sends the PATCH as usual. It never alters or

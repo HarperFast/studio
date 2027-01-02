@@ -96,47 +96,37 @@ async function finishSetupWithTemporaryPassword({
 		}
 		const existing = existingAdminFor(await getListUsers({ instanceClient }), desiredUsername);
 		throwIfSignedOut();
-		// if the usernames match, we need to alter the user...
-		if (desiredUsername === defaultClusterUsername) {
-			await onAlterUser({
-				username: desiredUsername,
-				password: newPassword,
-				instanceClient,
-			});
+		if (existing) {
+			await onAlterUser({ username: desiredUsername, password: newPassword, instanceClient });
 		} else {
-			// ... or create a new user!
-			if (existing) {
-				await onAlterUser({ username: desiredUsername, password: newPassword, instanceClient });
-			} else {
-				try {
-					await onAddUserSubmit({
-						username: desiredUsername,
-						password: newPassword,
-						role: 'super_user',
-						active: true,
-						instanceClient,
-					});
-				} catch (err) {
-					if (!isUserAlreadyExists(err, desiredUsername)) {
-						throw err;
-					}
-					await adoptExistingAdmin({ desiredUsername, newPassword, instanceClient });
+			try {
+				await onAddUserSubmit({
+					username: desiredUsername,
+					password: newPassword,
+					role: 'super_user',
+					active: true,
+					instanceClient,
+				});
+			} catch (err) {
+				if (!isUserAlreadyExists(err, desiredUsername)) {
+					throw err;
 				}
+				await adoptExistingAdmin({ desiredUsername, newPassword, instanceClient });
 			}
-			// since we created a new user, we should log in with the new one
-			loginResponse = await onInstanceLoginSubmit({
-				username: desiredUsername,
-				password: newPassword,
-				instanceClient,
-				entityId: clusterId,
-			});
-			// clean up the old one
-			throwIfSignedOut();
-			await onDeleteUser({
-				username: defaultClusterUsername,
-				instanceClient,
-			});
 		}
+		// since we created a new user, we should log in with the new one
+		loginResponse = await onInstanceLoginSubmit({
+			username: desiredUsername,
+			password: newPassword,
+			instanceClient,
+			entityId: clusterId,
+		});
+		// clean up the old one
+		throwIfSignedOut();
+		await onDeleteUser({
+			username: defaultClusterUsername,
+			instanceClient,
+		});
 		// and finally, tell the central manager that we changed their password.
 		throwIfSignedOut();
 		await resetPasswordUpdater(clusterId);
@@ -145,7 +135,7 @@ async function finishSetupWithTemporaryPassword({
 		await signOutAfterFailedSetup(clusterId, instanceClient);
 		throw err;
 	}
-	if (desiredUsername !== defaultClusterUsername && authStore.hasResolvedFabricConnect(clusterId)) {
+	if (authStore.hasResolvedFabricConnect(clusterId)) {
 		// Login fell back to Fabric Connect, which connected as the account just dropped. Setup is done either way, so a
 		// failed reconnect signs the cluster out instead of failing setup.
 		const user = await authStore.establishFabricConnectAuth({ id: clusterId, operationsUrl }).catch(
@@ -165,6 +155,7 @@ async function finishSetupWithTemporaryPassword({
 }
 
 const SETUP_VISIBLE_FIELDS = ['role', 'active'];
+const MAX_DROP_PASSES = 3;
 
 function clusterKeyQuery(clusterId: string) {
 	return secretsPublicKeyQueryOptions({
@@ -214,18 +205,15 @@ async function finishSetupSealed(
 			visibleFields: SETUP_VISIBLE_FIELDS,
 		});
 
-	const writeAdmin = async (afterConflict: boolean): Promise<void> => {
+	const listUsers = async () => {
 		const listed = (await seal({ operation: 'list_users' })).body;
 		if (!Array.isArray(listed)) {
 			throw new Error("Couldn't finish setup: the cluster's user list could not be read.");
 		}
-		const existing = existingAdminFor(listed as LocalUser[], desiredUsername);
-		if (desiredUsername === defaultClusterUsername && !existing) {
-			throw new Error(
-				"Couldn't finish setup: this cluster has no HDB_ADMIN account to set the password on. Contact support to reset this cluster's setup.",
-			);
-		}
-		if (existing) {
+		return listed as LocalUser[];
+	};
+	const writeAdmin = async (afterConflict: boolean): Promise<void> => {
+		if (activeAdminNamed(await listUsers(), desiredUsername)) {
 			await seal({ operation: 'alter_user', username: desiredUsername, password: newPassword });
 			return;
 		}
@@ -254,12 +242,27 @@ async function finishSetupSealed(
 	if (!minted?.operation_token) {
 		throw new Error("Couldn't finish setup: the cluster did not return a token for the new admin.");
 	}
-	if (desiredUsername !== defaultClusterUsername) {
-		try {
-			await seal({ operation: 'drop_user', username: defaultClusterUsername });
-		} catch (err) {
-			if (!isSealedRefusal(err, 404, `User ${defaultClusterUsername} does not exist`)) {
-				throw err;
+	// Harper checks for a last super user before it deletes, not as it deletes, so two setups at once can delete each
+	// other's admin. Only a list read after the deletes shows that this one survived.
+	for (let pass = 1;; pass++) {
+		const users = await listUsers();
+		if (!activeAdminNamed(users, desiredUsername)) {
+			throw new Error("Couldn't finish setup: the cluster's user list doesn't show the new admin. Try again.");
+		}
+		const others = users.filter((user) => isSuperUser(user) && user.username !== desiredUsername);
+		if (others.length === 0) {
+			break;
+		}
+		if (pass === MAX_DROP_PASSES) {
+			throw new Error("Couldn't finish setup: the cluster still has another super user. Try again.");
+		}
+		for (const { username } of others) {
+			try {
+				await seal({ operation: 'drop_user', username });
+			} catch (err) {
+				if (!isSealedRefusal(err, 404, `User ${username} does not exist`)) {
+					throw err;
+				}
 			}
 		}
 	}
@@ -356,31 +359,35 @@ function signOutGuard(clusterId: string) {
 	};
 }
 
-const isActiveAdmin = (user: LocalUser) => user.role?.permission?.super_user === true && !!user.active;
+const isSuperUser = (user: LocalUser) => user.role?.permission?.super_user === true;
+const isActiveAdmin = (user: LocalUser) => isSuperUser(user) && !!user.active;
 
-/**
- * An earlier attempt may have created an admin and stopped. Setup finishes with that admin, never beside it: a second
- * name would leave a super user nobody meant to keep. Returns the form's user when it already exists as an active
- * super user, to adopt; throws when the form names anyone else beside such an admin. Two overlapping attempts can each
- * leave one, and either may then finish.
- */
-function existingAdminFor(users: LocalUser[], desiredUsername: string): LocalUser | undefined {
+/** The form's user when it already exists, to adopt. Throws when it is anything but an active super user. */
+function activeAdminNamed(users: LocalUser[], desiredUsername: string): LocalUser | undefined {
 	const existing = users.find((user) => user.username === desiredUsername);
-	const existingIsAdmin = !!existing && isActiveAdmin(existing);
-	const earlierAdmin = !(existingIsAdmin && desiredUsername !== defaultClusterUsername)
-		&& users.find((user) => isActiveAdmin(user) && user.username !== defaultClusterUsername);
-	if (earlierAdmin) {
-		throw new Error(
-			`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
-		);
-	}
 	// Setting a password does not activate a user, so an inactive one could never sign in afterwards.
-	if (existing && !existingIsAdmin) {
+	if (existing && !isActiveAdmin(existing)) {
 		throw new Error(
 			`Couldn't finish setup: "${desiredUsername}" already exists on this cluster but isn't an active super user. Choose another username.`,
 		);
 	}
 	return existing;
+}
+
+/**
+ * The temporary-password path only drops the setup account, so it finishes with the admin an earlier attempt created,
+ * never beside it: a second name would leave a super user nobody meant to keep. Two overlapping attempts can each leave
+ * one, and either may then finish.
+ */
+function existingAdminFor(users: LocalUser[], desiredUsername: string): LocalUser | undefined {
+	const admins = users.filter((user) => isActiveAdmin(user) && user.username !== defaultClusterUsername);
+	const [earlierAdmin] = admins;
+	if (earlierAdmin && !admins.some((user) => user.username === desiredUsername)) {
+		throw new Error(
+			`Couldn't finish setup: this cluster's admin user is already "${earlierAdmin.username}". Enter that username to finish.`,
+		);
+	}
+	return activeAdminNamed(users, desiredUsername);
 }
 
 /**
